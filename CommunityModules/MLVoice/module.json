@@ -2,7 +2,7 @@
   "name": "ML Voice",
   "type": "OSC",
   "path": "Custom",
-  "version": "0.1.6",
+  "version": "0.1.7",
   "description": "Supervised voice-command classifier via a Python helper sidecar (auto MFCC features). Train commands in-app, emit Predicted Class / Confidence / Triggers for Mappings.",
   "url": "https://github.com/eightbit6510/Chataigne/tree/master/CommunityModules/MLVoice",
   "downloadURL": "",
@@ -26,23 +26,44 @@
     }
   },
   "parameters": {
-    "Input Device": {
+    "Audio Input Device": {
       "type": "String",
-      "description": "Mic/input the helper opens. Empty or default = system default. Or a device index, 'index:name', or part of the device name. Press Refresh Devices first. This is the helper microphone, not the Sound Card module device.",
+      "description": "Mic/input the helper opens. Empty or default = system default. Or a device index, 'index:name', or part of the device name. Refresh Devices is in Values. This is the helper microphone, not the Sound Card module device.",
       "default": "default"
     },
-    "Refresh Devices": {
-      "type": "Trigger",
-      "description": "Ask the helper to list input devices. Copy an index or name into Input Device."
+    "Connected": {
+      "type": "Boolean",
+      "description": "Helper app answered recently.",
+      "default": false,
+      "readOnly": true
     },
-    "List Devices": {
+    "Ping Helper": {
       "type": "Trigger",
-      "description": "Same as Refresh Devices: list helper input devices."
+      "description": "Ask the helper for a heartbeat / state refresh."
+    },
+    "Clear All": {
+      "type": "Trigger",
+      "description": "Delete all samples and the trained model in the helper."
+    },
+    "Save Model": {
+      "type": "Trigger",
+      "description": "Save examples and model in the helper data directory."
+    },
+    "Load Model": {
+      "type": "Trigger",
+      "description": "Load the last saved helper model."
     },
     "Running": {
       "type": "Boolean",
       "description": "Enable live recognition.",
       "default": false
+    },
+    "Confidence Threshold": {
+      "type": "Float",
+      "description": "Minimum confidence to fire a command trigger.",
+      "default": 0.55,
+      "min": 0,
+      "max": 1
     },
     "Listen Mode": {
       "type": "Enum",
@@ -55,71 +76,55 @@
     },
     "Push To Talk": {
       "type": "Boolean",
-      "description": "Hold/enable while speaking in Push To Talk mode.",
+      "description": "Hold on while speaking in Push To Talk mode.",
       "default": false
     },
-    "Confidence Threshold": {
-      "type": "Float",
-      "description": "Minimum confidence to fire Class Entered.",
-      "default": 0.55,
-      "min": 0,
-      "max": 1
-    },
-    "Ping Helper": {
-      "type": "Trigger",
-      "description": "Ask the helper for a heartbeat / state refresh."
-    },
-    "Clear All": {
-      "type": "Trigger",
-      "description": "Delete all samples and the trained model in the helper."
-    },
-    "Save Model": {
-      "type": "Trigger",
-      "description": "Save examples+model in the helper data directory."
-    },
-    "Load Model": {
-      "type": "Trigger",
-      "description": "Load the last saved helper model."
-    },
-    "Voice Commands": {
+    "Commands": {
       "type": "Container",
       "collapsed": false,
       "Add Command": {
         "type": "Trigger",
-        "description": "Point to the next unused command window. Command windows are declared in module.json because this module script cannot create containers."
+        "description": "Names the next command window whose Command Name is empty. Command windows are declared in module.json."
       },
       "Command 1": {
         "type": "Container",
         "collapsed": true,
         "Command Name": {
           "type": "String",
-          "description": "Name of this voice command class (e.g. Lights). Required before Recording.",
+          "description": "Spoken command class for this window.",
           "default": "Lights"
+        },
+        "Record": {
+          "type": "Boolean",
+          "description": "On starts recording this command. Off stops recording.",
+          "default": false
         },
         "Recording": {
           "type": "Boolean",
-          "description": "While on, spoken utterances are stored for this Command Name. Only one command records at a time.",
-          "default": false
-        },
-        "Sample Count": {
-          "type": "Integer",
-          "description": "Samples stored for this Command Name.",
-          "default": 0,
-          "min": 0,
-          "max": 100000,
+          "description": "Indicator: this command is recording.",
+          "default": false,
           "readOnly": true
         },
         "Train": {
           "type": "Trigger",
           "description": "Train the helper on every recorded command. Needs samples for 2+ Command Names."
         },
+        "Sample Count": {
+          "type": "Integer",
+          "description": "Samples stored for this command, used when training.",
+          "default": 0,
+          "min": 0,
+          "max": 100000,
+          "readOnly": true
+        },
+        "If True": {
+          "type": "String",
+          "description": "Name shown in Values when this command is detected. Leave empty to use Command Name. The matching Values trigger is what State Machine and mappings should use.",
+          "default": ""
+        },
         "Clear Current Command": {
           "type": "Trigger",
           "description": "Delete samples for this Command Name."
-        },
-        "Remove Command": {
-          "type": "Trigger",
-          "description": "Clear this command window and its samples. The window stays, because the module cannot delete a declared container."
         }
       },
       "Command 2": {
@@ -127,33 +132,40 @@
         "collapsed": true,
         "Command Name": {
           "type": "String",
-          "description": "Name of this voice command class (e.g. Lights). Required before Recording.",
+          "description": "Spoken command class for this window.",
           "default": ""
+        },
+        "Record": {
+          "type": "Boolean",
+          "description": "On starts recording this command. Off stops recording.",
+          "default": false
         },
         "Recording": {
           "type": "Boolean",
-          "description": "While on, spoken utterances are stored for this Command Name. Only one command records at a time.",
-          "default": false
-        },
-        "Sample Count": {
-          "type": "Integer",
-          "description": "Samples stored for this Command Name.",
-          "default": 0,
-          "min": 0,
-          "max": 100000,
+          "description": "Indicator: this command is recording.",
+          "default": false,
           "readOnly": true
         },
         "Train": {
           "type": "Trigger",
           "description": "Train the helper on every recorded command. Needs samples for 2+ Command Names."
         },
+        "Sample Count": {
+          "type": "Integer",
+          "description": "Samples stored for this command, used when training.",
+          "default": 0,
+          "min": 0,
+          "max": 100000,
+          "readOnly": true
+        },
+        "If True": {
+          "type": "String",
+          "description": "Name shown in Values when this command is detected. Leave empty to use Command Name. The matching Values trigger is what State Machine and mappings should use.",
+          "default": ""
+        },
         "Clear Current Command": {
           "type": "Trigger",
           "description": "Delete samples for this Command Name."
-        },
-        "Remove Command": {
-          "type": "Trigger",
-          "description": "Clear this command window and its samples. The window stays, because the module cannot delete a declared container."
         }
       },
       "Command 3": {
@@ -161,33 +173,40 @@
         "collapsed": true,
         "Command Name": {
           "type": "String",
-          "description": "Name of this voice command class (e.g. Lights). Required before Recording.",
+          "description": "Spoken command class for this window.",
           "default": ""
+        },
+        "Record": {
+          "type": "Boolean",
+          "description": "On starts recording this command. Off stops recording.",
+          "default": false
         },
         "Recording": {
           "type": "Boolean",
-          "description": "While on, spoken utterances are stored for this Command Name. Only one command records at a time.",
-          "default": false
-        },
-        "Sample Count": {
-          "type": "Integer",
-          "description": "Samples stored for this Command Name.",
-          "default": 0,
-          "min": 0,
-          "max": 100000,
+          "description": "Indicator: this command is recording.",
+          "default": false,
           "readOnly": true
         },
         "Train": {
           "type": "Trigger",
           "description": "Train the helper on every recorded command. Needs samples for 2+ Command Names."
         },
+        "Sample Count": {
+          "type": "Integer",
+          "description": "Samples stored for this command, used when training.",
+          "default": 0,
+          "min": 0,
+          "max": 100000,
+          "readOnly": true
+        },
+        "If True": {
+          "type": "String",
+          "description": "Name shown in Values when this command is detected. Leave empty to use Command Name. The matching Values trigger is what State Machine and mappings should use.",
+          "default": ""
+        },
         "Clear Current Command": {
           "type": "Trigger",
           "description": "Delete samples for this Command Name."
-        },
-        "Remove Command": {
-          "type": "Trigger",
-          "description": "Clear this command window and its samples. The window stays, because the module cannot delete a declared container."
         }
       },
       "Command 4": {
@@ -195,33 +214,40 @@
         "collapsed": true,
         "Command Name": {
           "type": "String",
-          "description": "Name of this voice command class (e.g. Lights). Required before Recording.",
+          "description": "Spoken command class for this window.",
           "default": ""
+        },
+        "Record": {
+          "type": "Boolean",
+          "description": "On starts recording this command. Off stops recording.",
+          "default": false
         },
         "Recording": {
           "type": "Boolean",
-          "description": "While on, spoken utterances are stored for this Command Name. Only one command records at a time.",
-          "default": false
-        },
-        "Sample Count": {
-          "type": "Integer",
-          "description": "Samples stored for this Command Name.",
-          "default": 0,
-          "min": 0,
-          "max": 100000,
+          "description": "Indicator: this command is recording.",
+          "default": false,
           "readOnly": true
         },
         "Train": {
           "type": "Trigger",
           "description": "Train the helper on every recorded command. Needs samples for 2+ Command Names."
         },
+        "Sample Count": {
+          "type": "Integer",
+          "description": "Samples stored for this command, used when training.",
+          "default": 0,
+          "min": 0,
+          "max": 100000,
+          "readOnly": true
+        },
+        "If True": {
+          "type": "String",
+          "description": "Name shown in Values when this command is detected. Leave empty to use Command Name. The matching Values trigger is what State Machine and mappings should use.",
+          "default": ""
+        },
         "Clear Current Command": {
           "type": "Trigger",
           "description": "Delete samples for this Command Name."
-        },
-        "Remove Command": {
-          "type": "Trigger",
-          "description": "Clear this command window and its samples. The window stays, because the module cannot delete a declared container."
         }
       },
       "Command 5": {
@@ -229,33 +255,40 @@
         "collapsed": true,
         "Command Name": {
           "type": "String",
-          "description": "Name of this voice command class (e.g. Lights). Required before Recording.",
+          "description": "Spoken command class for this window.",
           "default": ""
+        },
+        "Record": {
+          "type": "Boolean",
+          "description": "On starts recording this command. Off stops recording.",
+          "default": false
         },
         "Recording": {
           "type": "Boolean",
-          "description": "While on, spoken utterances are stored for this Command Name. Only one command records at a time.",
-          "default": false
-        },
-        "Sample Count": {
-          "type": "Integer",
-          "description": "Samples stored for this Command Name.",
-          "default": 0,
-          "min": 0,
-          "max": 100000,
+          "description": "Indicator: this command is recording.",
+          "default": false,
           "readOnly": true
         },
         "Train": {
           "type": "Trigger",
           "description": "Train the helper on every recorded command. Needs samples for 2+ Command Names."
         },
+        "Sample Count": {
+          "type": "Integer",
+          "description": "Samples stored for this command, used when training.",
+          "default": 0,
+          "min": 0,
+          "max": 100000,
+          "readOnly": true
+        },
+        "If True": {
+          "type": "String",
+          "description": "Name shown in Values when this command is detected. Leave empty to use Command Name. The matching Values trigger is what State Machine and mappings should use.",
+          "default": ""
+        },
         "Clear Current Command": {
           "type": "Trigger",
           "description": "Delete samples for this Command Name."
-        },
-        "Remove Command": {
-          "type": "Trigger",
-          "description": "Clear this command window and its samples. The window stays, because the module cannot delete a declared container."
         }
       },
       "Command 6": {
@@ -263,33 +296,40 @@
         "collapsed": true,
         "Command Name": {
           "type": "String",
-          "description": "Name of this voice command class (e.g. Lights). Required before Recording.",
+          "description": "Spoken command class for this window.",
           "default": ""
+        },
+        "Record": {
+          "type": "Boolean",
+          "description": "On starts recording this command. Off stops recording.",
+          "default": false
         },
         "Recording": {
           "type": "Boolean",
-          "description": "While on, spoken utterances are stored for this Command Name. Only one command records at a time.",
-          "default": false
-        },
-        "Sample Count": {
-          "type": "Integer",
-          "description": "Samples stored for this Command Name.",
-          "default": 0,
-          "min": 0,
-          "max": 100000,
+          "description": "Indicator: this command is recording.",
+          "default": false,
           "readOnly": true
         },
         "Train": {
           "type": "Trigger",
           "description": "Train the helper on every recorded command. Needs samples for 2+ Command Names."
         },
+        "Sample Count": {
+          "type": "Integer",
+          "description": "Samples stored for this command, used when training.",
+          "default": 0,
+          "min": 0,
+          "max": 100000,
+          "readOnly": true
+        },
+        "If True": {
+          "type": "String",
+          "description": "Name shown in Values when this command is detected. Leave empty to use Command Name. The matching Values trigger is what State Machine and mappings should use.",
+          "default": ""
+        },
         "Clear Current Command": {
           "type": "Trigger",
           "description": "Delete samples for this Command Name."
-        },
-        "Remove Command": {
-          "type": "Trigger",
-          "description": "Clear this command window and its samples. The window stays, because the module cannot delete a declared container."
         }
       },
       "Command 7": {
@@ -297,33 +337,40 @@
         "collapsed": true,
         "Command Name": {
           "type": "String",
-          "description": "Name of this voice command class (e.g. Lights). Required before Recording.",
+          "description": "Spoken command class for this window.",
           "default": ""
+        },
+        "Record": {
+          "type": "Boolean",
+          "description": "On starts recording this command. Off stops recording.",
+          "default": false
         },
         "Recording": {
           "type": "Boolean",
-          "description": "While on, spoken utterances are stored for this Command Name. Only one command records at a time.",
-          "default": false
-        },
-        "Sample Count": {
-          "type": "Integer",
-          "description": "Samples stored for this Command Name.",
-          "default": 0,
-          "min": 0,
-          "max": 100000,
+          "description": "Indicator: this command is recording.",
+          "default": false,
           "readOnly": true
         },
         "Train": {
           "type": "Trigger",
           "description": "Train the helper on every recorded command. Needs samples for 2+ Command Names."
         },
+        "Sample Count": {
+          "type": "Integer",
+          "description": "Samples stored for this command, used when training.",
+          "default": 0,
+          "min": 0,
+          "max": 100000,
+          "readOnly": true
+        },
+        "If True": {
+          "type": "String",
+          "description": "Name shown in Values when this command is detected. Leave empty to use Command Name. The matching Values trigger is what State Machine and mappings should use.",
+          "default": ""
+        },
         "Clear Current Command": {
           "type": "Trigger",
           "description": "Delete samples for this Command Name."
-        },
-        "Remove Command": {
-          "type": "Trigger",
-          "description": "Clear this command window and its samples. The window stays, because the module cannot delete a declared container."
         }
       },
       "Command 8": {
@@ -331,33 +378,40 @@
         "collapsed": true,
         "Command Name": {
           "type": "String",
-          "description": "Name of this voice command class (e.g. Lights). Required before Recording.",
+          "description": "Spoken command class for this window.",
           "default": ""
+        },
+        "Record": {
+          "type": "Boolean",
+          "description": "On starts recording this command. Off stops recording.",
+          "default": false
         },
         "Recording": {
           "type": "Boolean",
-          "description": "While on, spoken utterances are stored for this Command Name. Only one command records at a time.",
-          "default": false
-        },
-        "Sample Count": {
-          "type": "Integer",
-          "description": "Samples stored for this Command Name.",
-          "default": 0,
-          "min": 0,
-          "max": 100000,
+          "description": "Indicator: this command is recording.",
+          "default": false,
           "readOnly": true
         },
         "Train": {
           "type": "Trigger",
           "description": "Train the helper on every recorded command. Needs samples for 2+ Command Names."
         },
+        "Sample Count": {
+          "type": "Integer",
+          "description": "Samples stored for this command, used when training.",
+          "default": 0,
+          "min": 0,
+          "max": 100000,
+          "readOnly": true
+        },
+        "If True": {
+          "type": "String",
+          "description": "Name shown in Values when this command is detected. Leave empty to use Command Name. The matching Values trigger is what State Machine and mappings should use.",
+          "default": ""
+        },
         "Clear Current Command": {
           "type": "Trigger",
           "description": "Delete samples for this Command Name."
-        },
-        "Remove Command": {
-          "type": "Trigger",
-          "description": "Clear this command window and its samples. The window stays, because the module cannot delete a declared container."
         }
       }
     }
@@ -378,6 +432,12 @@
     "Helper Online": {
       "type": "Boolean",
       "description": "Helper answered recently.",
+      "default": false,
+      "readOnly": true
+    },
+    "Connected": {
+      "type": "Boolean",
+      "description": "Same helper connection state as the inspector Connected indicator.",
       "default": false,
       "readOnly": true
     },
@@ -411,6 +471,12 @@
       "default": "",
       "readOnly": true
     },
+    "Audio Input Device": {
+      "type": "String",
+      "description": "Last Audio Input Device sent to the helper.",
+      "default": "default",
+      "readOnly": true
+    },
     "Mic Level": {
       "type": "Float",
       "description": "Live RMS from the helper microphone (0-1).",
@@ -427,6 +493,10 @@
       "max": 1,
       "readOnly": true
     },
+    "Refresh Devices": {
+      "type": "Trigger",
+      "description": "Ask the helper to list input devices. Copy an index or name into Audio Input Device."
+    },
     "Last OSC Sent": {
       "type": "String",
       "description": "Last OSC command this module sent to the helper.",
@@ -441,7 +511,7 @@
     },
     "Devices": {
       "type": "String",
-      "description": "Input devices from Refresh Devices. Copy an index or name into Input Device.",
+      "description": "Input devices from Refresh Devices.",
       "default": "",
       "readOnly": true
     },
@@ -477,15 +547,149 @@
       "default": "",
       "readOnly": true
     },
+    "Last If True": {
+      "type": "String",
+      "description": "If True label of the command that just fired.",
+      "default": "",
+      "readOnly": true
+    },
     "Class Entered": {
       "type": "Trigger",
-      "description": "Fires when a command is recognized above threshold."
+      "description": "Fires when any command is recognized above threshold."
     },
     "Last Error": {
       "type": "String",
       "description": "Last error from the helper or module script.",
       "default": "",
       "readOnly": true
+    },
+    "Command 1 Name": {
+      "type": "String",
+      "description": "Command Name from command window 1.",
+      "default": "",
+      "readOnly": true
+    },
+    "Command 1 If True": {
+      "type": "String",
+      "description": "What Values shows when command 1 is detected.",
+      "default": "",
+      "readOnly": true
+    },
+    "Command 1 Detected": {
+      "type": "Trigger",
+      "description": "Fires when command %d is recognized. Use this in State Machine and mappings."
+    },
+    "Command 2 Name": {
+      "type": "String",
+      "description": "Command Name from command window 2.",
+      "default": "",
+      "readOnly": true
+    },
+    "Command 2 If True": {
+      "type": "String",
+      "description": "What Values shows when command 2 is detected.",
+      "default": "",
+      "readOnly": true
+    },
+    "Command 2 Detected": {
+      "type": "Trigger",
+      "description": "Fires when command %d is recognized. Use this in State Machine and mappings."
+    },
+    "Command 3 Name": {
+      "type": "String",
+      "description": "Command Name from command window 3.",
+      "default": "",
+      "readOnly": true
+    },
+    "Command 3 If True": {
+      "type": "String",
+      "description": "What Values shows when command 3 is detected.",
+      "default": "",
+      "readOnly": true
+    },
+    "Command 3 Detected": {
+      "type": "Trigger",
+      "description": "Fires when command %d is recognized. Use this in State Machine and mappings."
+    },
+    "Command 4 Name": {
+      "type": "String",
+      "description": "Command Name from command window 4.",
+      "default": "",
+      "readOnly": true
+    },
+    "Command 4 If True": {
+      "type": "String",
+      "description": "What Values shows when command 4 is detected.",
+      "default": "",
+      "readOnly": true
+    },
+    "Command 4 Detected": {
+      "type": "Trigger",
+      "description": "Fires when command %d is recognized. Use this in State Machine and mappings."
+    },
+    "Command 5 Name": {
+      "type": "String",
+      "description": "Command Name from command window 5.",
+      "default": "",
+      "readOnly": true
+    },
+    "Command 5 If True": {
+      "type": "String",
+      "description": "What Values shows when command 5 is detected.",
+      "default": "",
+      "readOnly": true
+    },
+    "Command 5 Detected": {
+      "type": "Trigger",
+      "description": "Fires when command %d is recognized. Use this in State Machine and mappings."
+    },
+    "Command 6 Name": {
+      "type": "String",
+      "description": "Command Name from command window 6.",
+      "default": "",
+      "readOnly": true
+    },
+    "Command 6 If True": {
+      "type": "String",
+      "description": "What Values shows when command 6 is detected.",
+      "default": "",
+      "readOnly": true
+    },
+    "Command 6 Detected": {
+      "type": "Trigger",
+      "description": "Fires when command %d is recognized. Use this in State Machine and mappings."
+    },
+    "Command 7 Name": {
+      "type": "String",
+      "description": "Command Name from command window 7.",
+      "default": "",
+      "readOnly": true
+    },
+    "Command 7 If True": {
+      "type": "String",
+      "description": "What Values shows when command 7 is detected.",
+      "default": "",
+      "readOnly": true
+    },
+    "Command 7 Detected": {
+      "type": "Trigger",
+      "description": "Fires when command %d is recognized. Use this in State Machine and mappings."
+    },
+    "Command 8 Name": {
+      "type": "String",
+      "description": "Command Name from command window 8.",
+      "default": "",
+      "readOnly": true
+    },
+    "Command 8 If True": {
+      "type": "String",
+      "description": "What Values shows when command 8 is detected.",
+      "default": "",
+      "readOnly": true
+    },
+    "Command 8 Detected": {
+      "type": "Trigger",
+      "description": "Fires when command %d is recognized. Use this in State Machine and mappings."
     }
   },
   "commands": {
