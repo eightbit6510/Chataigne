@@ -52,16 +52,18 @@ In the module **Values**:
 
 **Input Device** and **Refresh Devices** are the first ML Voice parameters. This module is an OSC custom module, so Chataigne still draws the inherited **OSC Input** and **OSC Outputs** sections after the parameter list. Those stay on `11012` and `127.0.0.1:11011`.
 
-**Voice Commands** is the last section. **Command 1** starts collapsed. Open it for **Command Name**, **Recording**, **Sample Count**, **Train**, **Clear Current Command**, and **Remove Command**. **Add Command** adds another collapsed window. The window title follows Command Name, so the list is the command overview. Only one Recording switch can be on. Train on any window trains every recorded command.
+**Voice Commands** is the last section. It contains eight collapsed windows, **Command 1** through **Command 8**. Open one for **Command Name**, **Recording**, **Sample Count**, **Train**, **Clear Current Command**, and **Remove Command**. The overview is that fixed list: each window keeps its Command Name. Only one Recording switch can be on. Train on any window trains every recorded command.
 
-A copied custom module cannot create the yellow **+** manager used by DMX **Output Universes**. That button exists only on a `BaseManager`, and `module.json` can declare containers, not managers. **Add Command** is the add control that works on a stock Chataigne after copying this folder.
+**Add Command** does not create a new window. It names the next window whose Command Name is still empty, for example `Open Command 2, set Command Name, then turn Recording on.` **Remove Command** clears that window's name and samples. The window stays, so it can be reused.
+
+This module script only uses parameter access that custom modules already have: `local.parameters.voiceCommands.command1.commandName`, `.get()`, `.set()`, and `param.is()`. It does not call `addContainer`. A copied custom module also cannot show the yellow **+** manager used by DMX **Output Universes**. That button exists only on a `BaseManager`, and `module.json` can declare containers, not managers.
 
 ## Usage
 
 1. Start `ml_voice_helper.py`. `Helper Online` should stay true and `Mic Level` should move when you talk.
 2. Press **Refresh Devices**. Copy an index or name from **Devices** into **Input Device**, or leave `default`. Changing **Input Device** reopens the helper mic.
 3. Open **Voice Commands → Command 1**, set **Command Name** (e.g. `Lights`), enable **Recording**. Status should say recording started and keep updating while you speak. Speak, then pause or turn Recording off. That window's `Sample Count` should increase.
-4. Press **Add Command**, then record at least one more command (`Go`, `Stop`, …). After the first command, Status should say to record a second Command Name.
+4. Press **Add Command**. Status names the next empty window, usually **Command 2**. Open it and record at least one more command (`Go`, `Stop`, …). After the first command, Status should say to record a second Command Name.
 5. Press **Train** in any command window. Status becomes `Trained …`, or asks for a second Command Name if only one class has samples.
 6. Enable **Running**. Speak a command → `Predicted Class`, `Confidence`, and **Class Entered** update.
 7. Map in Chataigne as usual (e.g. Condition on `Predicted Class` / `Confidence` → MIDI).
