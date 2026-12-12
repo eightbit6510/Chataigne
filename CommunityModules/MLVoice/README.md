@@ -52,9 +52,9 @@ In the module **Values**:
 
 1. Start `ml_voice_helper.py`. `Helper Online` should stay true and `Mic Level` should move when you talk.
 2. Press **Refresh Devices**. Copy an index or name from **Devices** into **Input Device**, or leave `default`. Changing **Input Device** reopens the helper mic.
-3. Set **Command Name** (e.g. `Lights`), enable **Recording**. Status should say recording started. Speak, then pause. `Sample Count` should increase.
-4. Repeat for at least one more command (`Go`, `Stop`, …). Train with 0 samples is expected to fail until those recordings exist.
-5. Press **Train**. Status becomes `Trained …` or an error that says to Record first.
+3. Set **Command Name** (e.g. `Lights`), enable **Recording**. Status should say recording started and keep updating while you speak. Speak, then pause or turn Recording off. `Sample Count` should increase.
+4. Repeat for at least one more command (`Go`, `Stop`, …). After the first command, Status should say to record a second Command Name.
+5. Press **Train**. Status becomes `Trained …`, or asks for a second Command Name if only one class has samples.
 6. Enable **Running**. Speak a command → `Predicted Class`, `Confidence`, and **Class Entered** update.
 7. Map in Chataigne as usual (e.g. Condition on `Predicted Class` / `Confidence` → MIDI).
 

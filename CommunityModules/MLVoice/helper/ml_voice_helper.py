@@ -187,7 +187,12 @@ class VoiceHelper:
         self.last_error = ""
 
         self._pcm_buf: Deque[float] = deque(maxlen=SAMPLE_RATE * 3)
+        self._analysis: Deque[float] = deque()
         self._utt_buf: List[float] = []
+        self._record_pcm: List[float] = []
+        self._record_voiced = False
+        self._record_started = 0.0
+        self._last_record_status = 0.0
         self._voiced = False
         self._silence_frames = 0
         self._energy_gate = MIN_ENERGY_GATE
@@ -339,10 +344,17 @@ class VoiceHelper:
             class_count = len(set(y))
             sample_count = len(X)
             if class_count < 2:
-                self.error(
-                    f"Need at least 2 classes with samples (have {class_count} class, {sample_count} samples). "
-                    "Set Command Name, turn Recording on, speak, then pause. Repeat for a second command, then Train."
-                )
+                if sample_count > 0:
+                    known = ", ".join(sorted(self.examples.keys())) or "the recorded command"
+                    self.error(
+                        f"Have {sample_count} samples for 1 class ({known}). "
+                        "Record a second Command Name, then Train."
+                    )
+                else:
+                    self.error(
+                        "Need at least 2 classes with samples (have 0 class, 0 samples). "
+                        "Set Command Name, turn Recording on, speak, then pause or stop Recording."
+                    )
                 return
             if sample_count < class_count * 2:
                 self.error(f"Need more samples (have {sample_count}, aim for 4+ per class)")
@@ -537,12 +549,21 @@ class VoiceHelper:
             self._last_audio_time = time.time()
 
         for s in mono:
-            self._pcm_buf.append(float(s))
+            value = float(s)
+            self._pcm_buf.append(value)
+            self._analysis.append(value)
 
-        idx = 0
-        while idx + FRAME_SAMPLES <= mono.size:
-            frame = mono[idx : idx + FRAME_SAMPLES]
-            idx += HOP_SAMPLES
+        with self.lock:
+            recording = self.recording_class is not None
+            if recording and mono.size:
+                self._record_pcm.extend(float(s) for s in mono)
+
+        # Callbacks arrive as HOP_SAMPLES (256), which is shorter than FRAME_SAMPLES (512).
+        # Keep a rolling analysis buffer so utterance detection can still run.
+        while len(self._analysis) >= FRAME_SAMPLES:
+            frame = np.fromiter((self._analysis[i] for i in range(FRAME_SAMPLES)), dtype=np.float64, count=FRAME_SAMPLES)
+            for _ in range(min(HOP_SAMPLES, len(self._analysis))):
+                self._analysis.popleft()
             energy = float(np.sqrt(np.mean(frame * frame) + ENERGY_FLOOR))
             with self.lock:
                 recording = self.recording_class is not None
@@ -551,12 +572,28 @@ class VoiceHelper:
                 ptt = self.ptt
                 gate = self._energy_gate
 
-            active = recording or (running and (mode == "energy" or (mode == "ptt" and ptt)))
+            if recording:
+                record_gate = min(gate, max(MIN_ENERGY_GATE * 0.4, self._noise_rms * 1.8))
+                frame_peak = float(np.max(np.abs(frame)))
+                if energy >= record_gate or frame_peak >= max(SILENT_PEAK * 4.0, record_gate):
+                    if not self._record_voiced:
+                        self._record_voiced = True
+                        log(f"record speech start energy={energy:.4f} gate={record_gate:.4f}")
+                    self._silence_frames = 0
+                elif self._record_voiced:
+                    self._silence_frames += 1
+                    if self._silence_frames >= max(1, int(0.35 * SAMPLE_RATE / HOP_SAMPLES)):
+                        self._commit_record_take("pause")
+                self._maybe_record_progress()
+                if len(self._record_pcm) >= SAMPLE_RATE * 3:
+                    self._commit_record_take("length")
+                continue
+
+            active = running and (mode == "energy" or (mode == "ptt" and ptt))
             if not active:
                 self._utt_buf.clear()
                 self._voiced = False
                 self._silence_frames = 0
-                # Track noise floor while idle so quiet mics still gate later.
                 self._noise_rms = 0.95 * self._noise_rms + 0.05 * energy
                 self._energy_gate = max(MIN_ENERGY_GATE, min(0.02, self._noise_rms * 3.5))
                 continue
@@ -585,6 +622,47 @@ class VoiceHelper:
                 self._voiced = False
                 self._silence_frames = 0
                 self.handle_utterance(utt)
+
+    def _maybe_record_progress(self) -> None:
+        now = time.time()
+        if now - self._last_record_status < 0.5:
+            return
+        self._last_record_status = now
+        with self.lock:
+            name = self.recording_class or ""
+            count = len(self.examples.get(name, [])) if name else 0
+            captured = len(self._record_pcm)
+        if name:
+            self.send("/ml/samples", name, count)
+            self.status(
+                f"Recording {name}: {count} samples, capturing {captured} audio samples, "
+                f"level {self._level:.3f}. Speak, then pause or stop Recording."
+            )
+
+    def _commit_record_take(self, reason: str) -> None:
+        with self.lock:
+            name = self.recording_class
+            pcm = np.asarray(self._record_pcm, dtype=np.float64)
+            self._record_pcm = []
+            self._record_voiced = False
+            self._silence_frames = 0
+        if not name:
+            return
+        if pcm.size < int(0.20 * SAMPLE_RATE):
+            self.status(f"Recording {name}: take too short after {reason}. Speak a bit longer.")
+            return
+        peak = float(np.max(np.abs(pcm))) if pcm.size else 0.0
+        rms = float(np.sqrt(np.mean(pcm * pcm) + ENERGY_FLOOR)) if pcm.size else 0.0
+        if peak < SILENT_PEAK and rms < SILENT_PEAK:
+            if reason in ("pause", "length"):
+                return
+            self.status(
+                f"Recording {name}: captured audio was silent (peak {peak:.5f}). "
+                "Check Input Device and Microphone permission, then Record again."
+            )
+            return
+        log(f"commit record take reason={reason} samples={pcm.size} peak={peak:.4f} rms={rms:.4f}")
+        self.handle_utterance(pcm)
 
     def ensure_audio(self) -> None:
         if self.demo:
@@ -656,38 +734,54 @@ class VoiceHelper:
         with self.lock:
             self.recording_class = name
             self.running = False
+            self._record_pcm = []
+            self._record_voiced = False
+            self._silence_frames = 0
+            self._record_started = time.time()
+            self._last_record_status = 0.0
+            count = len(self.examples.get(name, []))
         self.send("/ml/state", "recording")
+        self.send("/ml/samples", name, count)
         audio = self.refresh_audio_state()
         if audio in ("silent", "no-input", "error", "no-portaudio", "closed"):
             self.status(f"Recording {name} — mic {audio}. Speak after the meter moves.")
         else:
-            self.status(f"Recording {name} — speak, then pause")
+            self.status(f"Recording {name} — speak, then pause or stop Recording. Sample Count is {count}.")
 
     def on_record_stop(self, _addr, *_args) -> None:
         log("OSC /ml/record/stop")
         with self.lock:
             name = self.recording_class
+            leftover = len(self._record_pcm)
+        if name and leftover:
+            pcm = np.asarray(self._record_pcm, dtype=np.float64)
+            peak = float(np.max(np.abs(pcm))) if pcm.size else 0.0
+            if peak >= SILENT_PEAK or self._record_voiced:
+                self._commit_record_take("stop")
+            else:
+                self._record_pcm = []
+        with self.lock:
             self.recording_class = None
-        if self._utt_buf:
-            utt = np.asarray(self._utt_buf, dtype=np.float64)
-            self._utt_buf = []
-            self._voiced = False
-            if name:
-                with self.lock:
-                    self.recording_class = name
-                self.handle_utterance(utt)
-                with self.lock:
-                    self.recording_class = None
-        elif name:
+            self._record_pcm = []
+            self._record_voiced = False
+        if name:
             count = len(self.examples.get(name, []))
+            self.send("/ml/samples", name, count)
             if count == 0:
                 self.status(
                     f"Record stopped for {name} with 0 samples. "
-                    "Turn Recording on, speak, then pause so Sample Count can rise. "
+                    "Turn Recording on, speak, then pause or stop Recording. "
                     "If Mic Level stayed near 0, pick another Input Device and check Microphone permission."
                 )
             else:
-                self.status(f"Record stopped — {name} has {count} samples")
+                classes = [k for k, vals in self.examples.items() if vals]
+                if len(classes) < 2:
+                    self.status(
+                        f"Record stopped — {name} has {count} samples. "
+                        "Record a second Command Name, then Train."
+                    )
+                else:
+                    self.status(f"Record stopped — {name} has {count} samples. Ready to Train.")
         else:
             self.status("Record stopped")
         self.send("/ml/state", self.helper_state_name())

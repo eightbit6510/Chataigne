@@ -416,7 +416,7 @@ function oscEvent(address, args)
 	{
 		var cls = "" + args[0];
 		var count = args[1];
-		if (cls == local.parameters.commandName.get())
+		if (cls == local.parameters.commandName.get() || local.parameters.recording.get())
 			safeSet(local.values.sampleCount, count);
 		return;
 	}
@@ -481,8 +481,11 @@ function cmdTrain()
 	local.parameters.recording.set(false);
 	sendOsc("/ml/record/stop");
 	var classes = "" + local.values.classes.get();
-	if (classes == "")
-		setStatus("Train sent, but no samples yet. Set Command Name, turn Recording on, speak, pause. Repeat for a second command, then Train.");
+	var samples = local.values.sampleCount.get();
+	if (classes == "" && samples == 0)
+		setStatus("Train sent, but no samples yet. Set Command Name, turn Recording on, speak, then pause or stop Recording.");
+	else if (classes.indexOf(",") < 0)
+		setStatus("Train sent. One Command Name has samples. Record a second Command Name, then Train.");
 	else
 		setStatus("Train sent - helper needs samples for 2+ Command Names");
 	sendOsc("/ml/train");
