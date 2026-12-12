@@ -51,11 +51,12 @@ In the module **Values**:
 ## Usage
 
 1. Start `ml_voice_helper.py`. `Helper Online` should stay true and `Mic Level` should move when you talk.
-2. Set **Command Name** (e.g. `Lights`), enable **Recording**. Status should say recording started. Speak, then pause. `Sample Count` should increase.
-3. Repeat for at least one more command (`Go`, `Stop`, …).
-4. Press **Train**. Status becomes `Trained …` or an error such as “Need at least 2 classes”.
-5. Enable **Running**. Speak a command → `Predicted Class`, `Confidence`, and **Class Entered** update.
-6. Map in Chataigne as usual (e.g. Condition on `Predicted Class` / `Confidence` → MIDI).
+2. Press **Refresh Devices**. Copy an index or name from **Devices** into **Input Device**, or leave `default`. Changing **Input Device** reopens the helper mic.
+3. Set **Command Name** (e.g. `Lights`), enable **Recording**. Status should say recording started. Speak, then pause. `Sample Count` should increase.
+4. Repeat for at least one more command (`Go`, `Stop`, …). Train with 0 samples is expected to fail until those recordings exist.
+5. Press **Train**. Status becomes `Trained …` or an error that says to Record first.
+6. Enable **Running**. Speak a command → `Predicted Class`, `Confidence`, and **Class Entered** update.
+7. Map in Chataigne as usual (e.g. Condition on `Predicted Class` / `Confidence` → MIDI).
 
 If Record / Train / Run seem to do nothing:
 
@@ -63,7 +64,8 @@ If Record / Train / Run seem to do nothing:
 - If Last OSC Sent updates but the helper terminal does **not** print `OSC /ml/record/start` (or `/ml/train`, `/ml/run`), Chataigne is not reaching the helper (wrong OSC output port, or helper bound to another port).
 - If Last OSC Sent updates but Last OSC Received stays on old `/ml/helper` / heartbeat only, helper is online one-way; look at the helper window for the command and any error.
 - If Mic Level stays ~0, the helper is not hearing the mic (`Audio State` = `silent` / `error` / `no-input`).
-- Press **List Devices**; the list is copied into **Devices** and Status.
+- Press **Refresh Devices**; the list is copied into **Devices**. Put `default`, an index, or a device name in **Input Device**.
+- Train with 0 samples reports that at least 2 Command Names need recordings. That is expected until Record has stored speech.
 
 ### Refresh an existing install
 
@@ -84,7 +86,7 @@ Then restart `ml_voice_helper.py` and in Chataigne use **Modules → Reload cust
 ## Notes
 
 - Small vocabulary, speaker-dependent; not free-form speech-to-text.
-- The helper opens the microphone; avoid opening the same device in Sound Card at the same time, or pick another device (`List Devices` / `--device`).
+- The helper opens the microphone; avoid opening the same device in Sound Card at the same time. Pick another input with **Input Device**, or start the helper with `--device`. The **Input Device** parameter is saved with the Chataigne project.
 - Models save under `~/.chataigne/mlvoice/` by default (**Save Model** / **Load Model**).
 - MIDI / DMX / etc. stay outside this module via Chataigne mappings.
 

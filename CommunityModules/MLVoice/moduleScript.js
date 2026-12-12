@@ -117,10 +117,12 @@ function init()
 	safeSet(local.values.micDevice, "");
 	safeSet(local.values.micLevel, 0);
 	safeSet(local.values.micPeak, 0);
-	setStatus("Waiting for helper - start ml_voice_helper.py, then Ping Helper");
+	setStatus("Waiting for helper. Start ml_voice_helper.py, set Input Device, then Record.");
 	ensureOscPorts();
 	sendThreshold();
 	sendListenMode();
+	sendInputDevice();
+	sendOsc("/ml/list_devices");
 	sendOsc("/ml/ping");
 }
 
@@ -159,6 +161,16 @@ function sendThreshold()
 	sendOsc("/ml/threshold", local.parameters.confidenceThreshold.get());
 }
 
+function sendInputDevice()
+{
+	var spec = "default";
+	if (local.parameters.inputDevice)
+		spec = "" + local.parameters.inputDevice.get();
+	if (spec == "") spec = "default";
+	setStatus("Input Device " + spec + " sent - watch Mic Device and Mic Level");
+	sendOsc("/ml/device", spec);
+}
+
 function sendListenMode()
 {
 	var mode = local.parameters.listenMode.get();
@@ -194,17 +206,17 @@ function moduleParameterChanged(param)
 			var name = local.parameters.commandName.get();
 			if (name == "")
 			{
-				setError("Set Command Name before recording");
+				setError("Set Command Name first (for example Lights), then turn Recording on.");
 				local.parameters.recording.set(false);
 				return;
 			}
 			local.parameters.running.set(false);
-			setStatus("Record start sent for " + name + " - speak, then pause");
+			setStatus("Recording " + name + " - speak, then pause. Watch Mic Level and Sample Count.");
 			sendOsc("/ml/record/start", name);
 		}
 		else
 		{
-			setStatus("Record stop sent");
+			setStatus("Record stop sent. If Sample Count is still 0, speak while Recording is on, then pause.");
 			sendOsc("/ml/record/stop");
 		}
 		return;
@@ -289,15 +301,26 @@ function moduleParameterChanged(param)
 		return;
 	}
 
-	if (isParam(param, "listDevices", "List Devices"))
+	if (isParam(param, "refreshDevices", "Refresh Devices") || isParam(param, "listDevices", "List Devices"))
 	{
-		setStatus("Listing input devices...");
-		sendOsc("/ml/list_devices");
+		cmdRefreshDevices();
+		return;
+	}
+
+	if (isParam(param, "inputDevice", "Input Device"))
+	{
+		sendInputDevice();
 		return;
 	}
 
 	if (isParam(param, "commandName", "Command Name"))
-		sendOsc("/ml/ping");
+	{
+		var cmd = "" + local.parameters.commandName.get();
+		if (cmd == "")
+			setStatus("Set Command Name (for example Lights) before Recording.");
+		else
+			setStatus("Command Name is " + cmd + ". Turn Recording on, speak, then pause.");
+	}
 }
 
 function isCommandReply(address)
@@ -422,7 +445,7 @@ function oscEvent(address, args)
 	{
 		safeSet(local.values.devices, "" + args[0]);
 		script.log("ML Voice devices: " + args[0]);
-		setStatus("Devices: " + args[0]);
+		setStatus("Devices: " + args[0] + " . Set Input Device to default, an index, or a name from this list.");
 	}
 }
 
@@ -447,11 +470,21 @@ function cmdPing()
 	sendOsc("/ml/ping");
 }
 
+function cmdRefreshDevices()
+{
+	setStatus("Refreshing input devices. Then set Input Device to default, an index, or a name.");
+	sendOsc("/ml/list_devices");
+}
+
 function cmdTrain()
 {
 	local.parameters.recording.set(false);
 	sendOsc("/ml/record/stop");
-	setStatus("Train sent - helper needs 2+ classes");
+	var classes = "" + local.values.classes.get();
+	if (classes == "")
+		setStatus("Train sent, but no samples yet. Set Command Name, turn Recording on, speak, pause. Repeat for a second command, then Train.");
+	else
+		setStatus("Train sent - helper needs samples for 2+ Command Names");
 	sendOsc("/ml/train");
 }
 

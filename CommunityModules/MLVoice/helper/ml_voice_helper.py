@@ -18,7 +18,7 @@ Protocol (Chataigne -> helper, default listen 11011):
   /ml/clear_all
   /ml/save [path]
   /ml/load [path]
-  /ml/device <index|-1>
+  /ml/device <index|-1|default|name>
   /ml/list_devices
 
 Protocol (helper -> Chataigne, default send 11012 @ 127.0.0.1):
@@ -194,6 +194,7 @@ class VoiceHelper:
         self._noise_rms = 0.001
         self._stream = None
         self._stop_audio = threading.Event()
+        self._stop_heartbeat = threading.Event()
         self._level = 0.0
         self._peak = 0.0
         self._frames_seen = 0
@@ -286,7 +287,7 @@ class VoiceHelper:
             return
 
         def loop() -> None:
-            while not self._stop_audio.is_set():
+            while not self._stop_heartbeat.is_set():
                 try:
                     self.send_heartbeat()
                 except Exception as exc:  # pragma: no cover
@@ -340,7 +341,7 @@ class VoiceHelper:
             if class_count < 2:
                 self.error(
                     f"Need at least 2 classes with samples (have {class_count} class, {sample_count} samples). "
-                    "Record another Command Name first."
+                    "Set Command Name, turn Recording on, speak, then pause. Repeat for a second command, then Train."
                 )
                 return
             if sample_count < class_count * 2:
@@ -469,11 +470,38 @@ class VoiceHelper:
                 return "default"
             return str(self.device)
 
+    def resolve_device(self, spec) -> Optional[int]:  # noqa: ANN001
+        text = str(spec).strip() if spec is not None else ""
+        if text == "" or text.lower() in ("default", "system", "system default", "-1"):
+            return None
+        if ":" in text:
+            head = text.split(":", 1)[0].strip()
+            if head.lstrip("-").isdigit():
+                idx = int(head)
+                return None if idx < 0 else idx
+        if text.lstrip("-").isdigit():
+            idx = int(text)
+            return None if idx < 0 else idx
+        sd = _load_sounddevice()
+        if sd is None:
+            raise RuntimeError("sounddevice/PortAudio not available - cannot match device name")
+        needle = text.lower()
+        matches = []
+        for i, d in enumerate(sd.query_devices()):
+            if int(d.get("max_input_channels", 0)) <= 0:
+                continue
+            name = str(d.get("name", ""))
+            if needle == name.lower() or needle in name.lower():
+                matches.append(i)
+        if not matches:
+            raise RuntimeError(f"No input device matching {text!r}. Press Refresh Devices and copy an index or name.")
+        return matches[0]
+
     def list_devices(self) -> str:
         if self.demo:
             csv = "demo"
             self.send("/ml/devices", csv)
-            self.status("Devices: demo (no mic in --demo mode)")
+            self.status("Devices: demo. Set Input Device to default (demo has no mic).")
             return csv
         sd = _load_sounddevice()
         if sd is None:
@@ -486,7 +514,10 @@ class VoiceHelper:
                 lines.append(f"{i}:{d.get('name', 'device')}")
         csv = "|".join(lines) if lines else "no-input-devices"
         self.send("/ml/devices", csv)
-        self.status(f"Devices: {csv}")
+        self.status(
+            "Devices listed. Set Input Device to default, an index, or a name. "
+            f"Available: {csv}"
+        )
         log(f"devices: {csv}")
         return csv
 
@@ -592,7 +623,6 @@ class VoiceHelper:
             self.error(f"Mic open failed: {exc}")
 
     def stop_audio(self) -> None:
-        self._stop_audio.set()
         if self._stream is not None:
             try:
                 self._stream.stop()
@@ -601,6 +631,11 @@ class VoiceHelper:
                 pass
             self._stream = None
             self._audio_state = "closed"
+
+    def shutdown(self) -> None:
+        self._stop_heartbeat.set()
+        self._stop_audio.set()
+        self.stop_audio()
 
     # ----- OSC handlers -----
     def on_ping(self, _addr, *_args) -> None:
@@ -615,7 +650,7 @@ class VoiceHelper:
         name = str(args[0]).strip() if args else ""
         log(f"OSC /ml/record/start {name!r}")
         if not name:
-            self.error("Empty class name")
+            self.error("Empty Command Name. Set Command Name (for example Lights), then turn Recording on.")
             return
         self.ensure_audio()
         with self.lock:
@@ -648,7 +683,8 @@ class VoiceHelper:
             if count == 0:
                 self.status(
                     f"Record stopped for {name} with 0 samples. "
-                    "If Mic Level stayed near 0, the helper heard silence."
+                    "Turn Recording on, speak, then pause so Sample Count can rise. "
+                    "If Mic Level stayed near 0, pick another Input Device and check Microphone permission."
                 )
             else:
                 self.status(f"Record stopped — {name} has {count} samples")
@@ -723,14 +759,23 @@ class VoiceHelper:
         self.load(path)
 
     def on_device(self, _addr, *args) -> None:
-        if not args:
+        spec = args[0] if args else "default"
+        log(f"OSC /ml/device {spec!r}")
+        if self.demo:
+            self.status(f"Demo mode - Input Device {spec} ignored (no mic)")
             return
-        idx = int(args[0])
-        log(f"OSC /ml/device {idx}")
-        self.device = None if idx < 0 else idx
+        try:
+            self.device = self.resolve_device(spec)
+        except Exception as exc:
+            self.error(str(exc))
+            return
         self.stop_audio()
-        self._stop_audio.clear()
         self.start_audio()
+        audio = self.refresh_audio_state()
+        label = self._device_name or ("default" if self.device is None else str(self.device))
+        self.status(f"Input Device {spec} -> {label} ({audio}). Watch Mic Level, then Record.")
+        self.send("/ml/audio", audio, self._device_name)
+        self.send_heartbeat()
 
     def on_list_devices(self, _addr, *_args) -> None:
         log("OSC /ml/list_devices")
@@ -829,7 +874,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     except KeyboardInterrupt:
         pass
     finally:
-        helper.stop_audio()
+        helper.shutdown()
     return 0
 
 

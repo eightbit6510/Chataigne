@@ -3,7 +3,7 @@
   "type": "OSC",
   "path": "Custom",
 
-  "version": "0.1.2",
+  "version": "0.1.3",
   "description": "Supervised voice-command classifier via a Python helper sidecar (auto MFCC features). Train commands in-app, emit Predicted Class / Confidence / Triggers for Mappings.",
   "url": "https://github.com/eightbit6510/Chataigne/tree/master/CommunityModules/MLVoice",
   "downloadURL": "",
@@ -33,8 +33,17 @@
   "parameters": {
     "Command Name": {
       "type": "String",
-      "description": "Name of the voice command class to record (e.g. Lights).",
+      "description": "Name of the voice command class to record (e.g. Lights). Required before Recording.",
       "default": "Lights"
+    },
+    "Input Device": {
+      "type": "String",
+      "description": "Mic/input to open. Empty or default = system default. Or a device index, 'index:name', or part of the device name. Press Refresh Devices first.",
+      "default": "default"
+    },
+    "Refresh Devices": {
+      "type": "Trigger",
+      "description": "Ask the helper to list input devices. Copy an index or name into Input Device."
     },
     "Recording": {
       "type": "Boolean",
@@ -93,7 +102,7 @@
     },
     "List Devices": {
       "type": "Trigger",
-      "description": "Ask helper to list input devices."
+      "description": "Same as Refresh Devices: list helper input devices."
     }
   },
 
@@ -178,7 +187,7 @@
     },
     "Devices": {
       "type": "String",
-      "description": "Input devices reported by List Devices.",
+      "description": "Input devices from Refresh Devices. Copy an index or name into Input Device.",
       "default": "",
       "readOnly": true
     },
