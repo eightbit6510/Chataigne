@@ -14,6 +14,8 @@ var lastPingAt = 0;
 var lastCommandAt = 0;
 var lastCommandLabel = "";
 var waitingForReply = false;
+var commandOutputs = {};
+var warnedMissingAddTrigger = false;
 
 function nowMs()
 {
@@ -30,16 +32,93 @@ function safeSet(valueObj, v)
 		valueObj.set(v);
 }
 
+function diag()
+{
+	if (local.parameters && local.parameters.diagnostics)
+		return local.parameters.diagnostics;
+	return null;
+}
+
 function setStatus(msg)
 {
-	safeSet(local.values.status, "" + msg);
+	var d = diag();
+	if (d) safeSet(d.status, "" + msg);
 }
 
 function setError(msg)
 {
-	safeSet(local.values.lastError, "" + msg);
+	var d = diag();
+	if (d) safeSet(d.lastError, "" + msg);
 	setStatus("Error: " + msg);
 	script.log("ML Voice error: " + msg);
+}
+
+function trimName(text)
+{
+	var s = "" + text;
+	while (s.length > 0 && (s.charAt(0) == " " || s.charAt(0) == "\t"))
+		s = s.substring(1, s.length);
+	while (s.length > 0)
+	{
+		var last = s.charAt(s.length - 1);
+		if (last != " " && last != "\t") break;
+		s = s.substring(0, s.length - 1);
+	}
+	return s;
+}
+
+function commandOutputName(commandName)
+{
+	var name = trimName(commandName);
+	if (name == "") return "";
+	if (name == "Trigger" || name == "Predicted Class" || name == "Confidence")
+		return name + " Command";
+	return name;
+}
+
+function ensureCommandOutput(commandName)
+{
+	var outputName = commandOutputName(commandName);
+	if (outputName == "") return null;
+	if (commandOutputs[outputName] && commandOutputs[outputName].trigger)
+		return commandOutputs[outputName];
+
+	if (!local.values || !local.values.addTrigger)
+	{
+		if (!warnedMissingAddTrigger)
+		{
+			warnedMissingAddTrigger = true;
+			script.log("ML Voice cannot add a named command output. Use Values > Trigger.");
+		}
+		return null;
+	}
+
+	var created = local.values.addTrigger(outputName, "Fires when voice command " + trimName(commandName) + " is recognized.");
+	if (created) commandOutputs[outputName] = created;
+	return created;
+}
+
+function ensureCommandOutputsFromCsv(csv)
+{
+	var rest = "" + csv;
+	while (rest != "")
+	{
+		var comma = rest.indexOf(",");
+		var part = rest;
+		if (comma >= 0)
+		{
+			part = rest.substring(0, comma);
+			rest = rest.substring(comma + 1, rest.length);
+		}
+		else rest = "";
+		ensureCommandOutput(part);
+	}
+}
+
+function fireCommandOutput(commandName)
+{
+	var output = ensureCommandOutput(commandName);
+	if (output && output.trigger) output.trigger();
 }
 
 function enableScriptLog()
@@ -63,7 +142,8 @@ function sendOsc(address, a, b)
 		hasB = true;
 		label += " " + b;
 	}
-	safeSet(local.values.lastOscSent, label);
+	var sent = diag();
+	if (sent) safeSet(sent.lastOscSent, label);
 	lastCommandAt = nowMs();
 	lastCommandLabel = label;
 	waitingForReply = true;
@@ -111,13 +191,18 @@ function init()
 	script.setUpdateRate(4);
 	enableScriptLog();
 	script.log("ML Voice module init - helper must listen on 11011, Chataigne receives on 11012");
-	safeSet(local.values.helperOnline, false);
-	safeSet(local.values.helperState, "idle");
-	safeSet(local.values.audioState, "unknown");
-	safeSet(local.values.micDevice, "");
-	safeSet(local.values.micLevel, 0);
-	safeSet(local.values.micPeak, 0);
+	var startDiag = diag();
+	if (startDiag)
+	{
+		safeSet(startDiag.helperOnline, false);
+		safeSet(startDiag.helperState, "idle");
+		safeSet(startDiag.audioState, "unknown");
+		safeSet(startDiag.micDevice, "");
+		safeSet(startDiag.micLevel, 0);
+		safeSet(startDiag.micPeak, 0);
+	}
 	setStatus("Waiting for helper. Start ml_voice_helper.py, set Input Device, then Record.");
+	ensureCommandOutput(local.parameters.commandName.get());
 	ensureOscPorts();
 	sendThreshold();
 	sendListenMode();
@@ -134,14 +219,16 @@ function update(deltaTime)
 	{
 		lastPingAt = now;
 		local.send("/ml/ping");
-		safeSet(local.values.lastOscSent, "/ml/ping");
+		var pingDiag = diag();
+		if (pingDiag) safeSet(pingDiag.lastOscSent, "/ml/ping");
 	}
 
+	var liveDiag = diag();
 	if (lastHelperSeen > 0 && (now - lastHelperSeen) > HELPER_TIMEOUT_MS)
 	{
-		if (local.values.helperOnline.get())
+		if (liveDiag && liveDiag.helperOnline && liveDiag.helperOnline.get())
 		{
-			safeSet(local.values.helperOnline, false);
+			safeSet(liveDiag.helperOnline, false);
 			setStatus("Helper offline - no OSC from 11012. Is ml_voice_helper.py running?");
 		}
 	}
@@ -149,7 +236,7 @@ function update(deltaTime)
 	if (waitingForReply && lastCommandAt > 0 && (now - lastCommandAt) > REPLY_WAIT_MS)
 	{
 		waitingForReply = false;
-		if (local.values.helperOnline.get())
+		if (liveDiag && liveDiag.helperOnline && liveDiag.helperOnline.get())
 			setStatus("Sent " + lastCommandLabel + " but helper did not answer that command. Check the helper terminal for OSC lines, and ports send 11011 / receive 11012.");
 		else
 			setStatus("No reply to " + lastCommandLabel + " - helper offline or OSC ports wrong (send 11011 / receive 11012)");
@@ -319,7 +406,10 @@ function moduleParameterChanged(param)
 		if (cmd == "")
 			setStatus("Set Command Name (for example Lights) before Recording.");
 		else
+		{
+			ensureCommandOutput(cmd);
 			setStatus("Command Name is " + cmd + ". Turn Recording on, speak, then pause.");
+		}
 	}
 }
 
@@ -342,49 +432,62 @@ function oscEvent(address, args)
 	markHelperAlive();
 	if (isCommandReply(address)) waitingForReply = false;
 
+	var rx = diag();
 	var summary = address;
 	if (args && args.length > 0) summary += " " + args[0];
-	if (address != "/ml/level" && address != "/ml/helper" && address != "/ml/pong")
-		safeSet(local.values.lastOscReceived, summary);
-	else if (address == "/ml/helper" || address == "/ml/pong")
-		safeSet(local.values.lastOscReceived, address);
+	if (rx)
+	{
+		if (address != "/ml/level" && address != "/ml/helper" && address != "/ml/pong")
+			safeSet(rx.lastOscReceived, summary);
+		else if (address == "/ml/helper" || address == "/ml/pong")
+			safeSet(rx.lastOscReceived, address);
+	}
 
 	if (address == "/ml/pong" || address == "/ml/helper")
 	{
-		safeSet(local.values.helperOnline, true);
+		if (rx) safeSet(rx.helperOnline, true);
 		return;
 	}
 
 	if (address == "/ml/heartbeat")
 	{
-		safeSet(local.values.helperOnline, true);
-		if (args.length >= 1) safeSet(local.values.helperState, "" + args[0]);
-		if (args.length >= 2) safeSet(local.values.audioState, "" + args[1]);
-		if (args.length >= 3) safeSet(local.values.micDevice, "" + args[2]);
-		if (args.length >= 4) safeSet(local.values.micLevel, args[3]);
-		if (args.length >= 5) safeSet(local.values.micPeak, args[4]);
+		if (rx)
+		{
+			safeSet(rx.helperOnline, true);
+			if (args.length >= 1) safeSet(rx.helperState, "" + args[0]);
+			if (args.length >= 2) safeSet(rx.audioState, "" + args[1]);
+			if (args.length >= 3) safeSet(rx.micDevice, "" + args[2]);
+			if (args.length >= 4) safeSet(rx.micLevel, args[3]);
+			if (args.length >= 5) safeSet(rx.micPeak, args[4]);
+		}
 		maybeWarnSilentMic();
 		return;
 	}
 
 	if (address == "/ml/level" && args.length >= 1)
 	{
-		safeSet(local.values.micLevel, args[0]);
-		if (args.length >= 2) safeSet(local.values.micPeak, args[1]);
+		if (rx)
+		{
+			safeSet(rx.micLevel, args[0]);
+			if (args.length >= 2) safeSet(rx.micPeak, args[1]);
+		}
 		return;
 	}
 
 	if (address == "/ml/audio" && args.length >= 1)
 	{
-		safeSet(local.values.audioState, "" + args[0]);
-		if (args.length >= 2) safeSet(local.values.micDevice, "" + args[1]);
+		if (rx)
+		{
+			safeSet(rx.audioState, "" + args[0]);
+			if (args.length >= 2) safeSet(rx.micDevice, "" + args[1]);
+		}
 		maybeWarnSilentMic();
 		return;
 	}
 
 	if (address == "/ml/state" && args.length >= 1)
 	{
-		safeSet(local.values.helperState, "" + args[0]);
+		if (rx) safeSet(rx.helperState, "" + args[0]);
 		return;
 	}
 
@@ -402,13 +505,14 @@ function oscEvent(address, args)
 
 	if (address == "/ml/trained" && args.length > 0)
 	{
-		safeSet(local.values.trained, args[0] > 0);
+		if (rx) safeSet(rx.trained, args[0] > 0);
 		return;
 	}
 
 	if (address == "/ml/classes" && args.length > 0)
 	{
-		safeSet(local.values.classes, "" + args[0]);
+		if (rx) safeSet(rx.classes, "" + args[0]);
+		ensureCommandOutputsFromCsv(args[0]);
 		return;
 	}
 
@@ -416,8 +520,9 @@ function oscEvent(address, args)
 	{
 		var cls = "" + args[0];
 		var count = args[1];
-		if (cls == local.parameters.commandName.get() || local.parameters.recording.get())
-			safeSet(local.values.sampleCount, count);
+		ensureCommandOutput(cls);
+		if (rx && (cls == local.parameters.commandName.get() || local.parameters.recording.get()))
+			safeSet(rx.sampleCount, count);
 		return;
 	}
 
@@ -435,15 +540,17 @@ function oscEvent(address, args)
 		if (args.length >= 2) conf = args[1];
 		safeSet(local.values.predictedClass, trigClass);
 		safeSet(local.values.confidence, conf);
-		safeSet(local.values.lastCommand, trigClass);
-		local.values.classEntered.trigger();
+		if (rx) safeSet(rx.lastCommand, trigClass);
+		if (local.values.trigger && local.values.trigger.trigger)
+			local.values.trigger.trigger();
+		fireCommandOutput(trigClass);
 		setStatus("Heard: " + trigClass);
 		return;
 	}
 
 	if (address == "/ml/devices" && args.length > 0)
 	{
-		safeSet(local.values.devices, "" + args[0]);
+		if (rx) safeSet(rx.devices, "" + args[0]);
 		script.log("ML Voice devices: " + args[0]);
 		setStatus("Devices: " + args[0] + " . Set Input Device to default, an index, or a name from this list.");
 	}
@@ -451,7 +558,9 @@ function oscEvent(address, args)
 
 function maybeWarnSilentMic()
 {
-	var audio = "" + local.values.audioState.get();
+	var d = diag();
+	if (!d || !d.audioState) return;
+	var audio = "" + d.audioState.get();
 	var recording = local.parameters.recording.get();
 	var running = local.parameters.running.get();
 	if ((recording || running) && (audio == "silent" || audio == "no-input"))
@@ -461,7 +570,8 @@ function maybeWarnSilentMic()
 function markHelperAlive()
 {
 	lastHelperSeen = nowMs();
-	safeSet(local.values.helperOnline, true);
+	var d = diag();
+	if (d) safeSet(d.helperOnline, true);
 }
 
 function cmdPing()
@@ -480,8 +590,11 @@ function cmdTrain()
 {
 	local.parameters.recording.set(false);
 	sendOsc("/ml/record/stop");
-	var classes = "" + local.values.classes.get();
-	var samples = local.values.sampleCount.get();
+	var trainDiag = diag();
+	var classes = "";
+	var samples = 0;
+	if (trainDiag && trainDiag.classes) classes = "" + trainDiag.classes.get();
+	if (trainDiag && trainDiag.sampleCount) samples = trainDiag.sampleCount.get();
 	if (classes == "" && samples == 0)
 		setStatus("Train sent, but no samples yet. Set Command Name, turn Recording on, speak, then pause or stop Recording.");
 	else if (classes.indexOf(",") < 0)

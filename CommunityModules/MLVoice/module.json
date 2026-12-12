@@ -3,8 +3,8 @@
   "type": "OSC",
   "path": "Custom",
 
-  "version": "0.1.4",
-  "description": "Supervised voice-command classifier via a Python helper sidecar (auto MFCC features). Train commands in-app, emit Predicted Class / Confidence / Triggers for Mappings.",
+  "version": "0.1.9",
+  "description": "Supervised voice-command classifier via a Python helper sidecar. Values are detection outputs for Mappings and State Machine. Mic, OSC, and helper diagnostics stay in Parameters.",
   "url": "https://github.com/eightbit6510/Chataigne/tree/master/CommunityModules/MLVoice",
   "downloadURL": "",
 
@@ -33,7 +33,7 @@
   "parameters": {
     "Command Name": {
       "type": "String",
-      "description": "Name of the voice command class to record (e.g. Lights). Required before Recording.",
+      "description": "Name of the voice command class to record (e.g. Lights). Required before Recording. A Values trigger with this name is added for Mappings and State Machine.",
       "default": "Lights"
     },
     "Input Device": {
@@ -75,7 +75,7 @@
     },
     "Confidence Threshold": {
       "type": "Float",
-      "description": "Minimum confidence to fire Class Entered.",
+      "description": "Minimum confidence to fire Trigger and the named command trigger.",
       "default": 0.55,
       "min": 0,
       "max": 1
@@ -103,6 +103,104 @@
     "List Devices": {
       "type": "Trigger",
       "description": "Same as Refresh Devices: list helper input devices."
+    },
+    "Diagnostics": {
+      "type": "Container",
+      "collapsed": true,
+      "Helper Online": {
+        "type": "Boolean",
+        "description": "Helper answered recently.",
+        "default": false,
+        "readOnly": true
+      },
+      "Trained": {
+        "type": "Boolean",
+        "description": "Helper has a trained model.",
+        "default": false,
+        "readOnly": true
+      },
+      "Status": {
+        "type": "String",
+        "description": "Human-readable last action / helper message.",
+        "default": "Waiting for helper",
+        "readOnly": true
+      },
+      "Helper State": {
+        "type": "String",
+        "description": "idle, recording, or running.",
+        "default": "idle",
+        "readOnly": true
+      },
+      "Audio State": {
+        "type": "String",
+        "description": "Mic path: opening, open, silent, error, demo.",
+        "default": "unknown",
+        "readOnly": true
+      },
+      "Mic Device": {
+        "type": "String",
+        "description": "Input device currently opened by the helper.",
+        "default": "",
+        "readOnly": true
+      },
+      "Mic Level": {
+        "type": "Float",
+        "description": "Live RMS from the helper microphone (0-1).",
+        "default": 0,
+        "min": 0,
+        "max": 1,
+        "readOnly": true
+      },
+      "Mic Peak": {
+        "type": "Float",
+        "description": "Recent peak level from the helper microphone (0-1).",
+        "default": 0,
+        "min": 0,
+        "max": 1,
+        "readOnly": true
+      },
+      "Last OSC Sent": {
+        "type": "String",
+        "description": "Last OSC command this module sent to the helper.",
+        "default": "",
+        "readOnly": true
+      },
+      "Last OSC Received": {
+        "type": "String",
+        "description": "Last OSC message received from the helper.",
+        "default": "",
+        "readOnly": true
+      },
+      "Devices": {
+        "type": "String",
+        "description": "Input devices from Refresh Devices. Copy an index or name into Input Device.",
+        "default": "",
+        "readOnly": true
+      },
+      "Sample Count": {
+        "type": "Integer",
+        "description": "Sample count for the current Command Name (from helper).",
+        "default": 0,
+        "readOnly": true
+      },
+      "Classes": {
+        "type": "String",
+        "description": "Known classes (CSV) reported by the helper.",
+        "default": "",
+        "readOnly": true
+      },
+      "Last Command": {
+        "type": "String",
+        "description": "Last command that crossed the confidence threshold.",
+        "default": "",
+        "readOnly": true
+      },
+      "Last Error": {
+        "type": "String",
+        "description": "Last error from the helper or module script.",
+        "default": "",
+        "readOnly": true
+      }
     }
   },
 
@@ -121,79 +219,9 @@
   ],
 
   "values": {
-    "Helper Online": {
-      "type": "Boolean",
-      "description": "Helper answered recently.",
-      "default": false,
-      "readOnly": true
-    },
-    "Trained": {
-      "type": "Boolean",
-      "description": "Helper has a trained model.",
-      "default": false,
-      "readOnly": true
-    },
-    "Status": {
-      "type": "String",
-      "description": "Human-readable last action / helper message.",
-      "default": "Waiting for helper",
-      "readOnly": true
-    },
-    "Helper State": {
-      "type": "String",
-      "description": "idle, recording, or running.",
-      "default": "idle",
-      "readOnly": true
-    },
-    "Audio State": {
-      "type": "String",
-      "description": "Mic path: opening, open, silent, error, demo.",
-      "default": "unknown",
-      "readOnly": true
-    },
-    "Mic Device": {
-      "type": "String",
-      "description": "Input device currently opened by the helper.",
-      "default": "",
-      "readOnly": true
-    },
-    "Mic Level": {
-      "type": "Float",
-      "description": "Live RMS from the helper microphone (0-1).",
-      "default": 0,
-      "min": 0,
-      "max": 1,
-      "readOnly": true
-    },
-    "Mic Peak": {
-      "type": "Float",
-      "description": "Recent peak level from the helper microphone (0-1).",
-      "default": 0,
-      "min": 0,
-      "max": 1,
-      "readOnly": true
-    },
-    "Last OSC Sent": {
-      "type": "String",
-      "description": "Last OSC command this module sent to the helper.",
-      "default": "",
-      "readOnly": true
-    },
-    "Last OSC Received": {
-      "type": "String",
-      "description": "Last OSC message received from the helper.",
-      "default": "",
-      "readOnly": true
-    },
-    "Devices": {
-      "type": "String",
-      "description": "Input devices from Refresh Devices. Copy an index or name into Input Device.",
-      "default": "",
-      "readOnly": true
-    },
     "Predicted Class": {
       "type": "String",
-      "description": "Latest predicted command.",
+      "description": "Latest predicted command. Use in a State Machine condition.",
       "default": "",
       "readOnly": true
     },
@@ -205,33 +233,9 @@
       "max": 1,
       "readOnly": true
     },
-    "Sample Count": {
-      "type": "Integer",
-      "description": "Sample count for the current Command Name (from helper).",
-      "default": 0,
-      "readOnly": true
-    },
-    "Classes": {
-      "type": "String",
-      "description": "Known classes (CSV) reported by the helper.",
-      "default": "",
-      "readOnly": true
-    },
-    "Last Command": {
-      "type": "String",
-      "description": "Last command that crossed the confidence threshold.",
-      "default": "",
-      "readOnly": true
-    },
-    "Class Entered": {
+    "Trigger": {
       "type": "Trigger",
-      "description": "Fires when a command is recognized above threshold."
-    },
-    "Last Error": {
-      "type": "String",
-      "description": "Last error from the helper or module script.",
-      "default": "",
-      "readOnly": true
+      "description": "Fires when any command is recognized above threshold."
     }
   },
 

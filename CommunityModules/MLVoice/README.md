@@ -1,6 +1,6 @@
 # ML Voice (Chataigne community module)
 
-Supervised **voice-command** classifier for Chataigne: train a few spoken commands in the module UI, get `Predicted Class` / `Confidence` / `Class Entered` for Mappings & State Machine.
+Supervised **voice-command** classifier for Chataigne: train a few spoken commands in the module UI, then drive Mappings and State Machine from `ML Voice > Lights`, `ML Voice > Trigger`, or `Predicted Class`.
 
 This is a **community module** plus a **Python helper sidecar** (owns the mic, MFCC features, train/infer). It is intentionally *not* a built-in core module while a helper process is required.
 
@@ -34,33 +34,30 @@ python3 ml_voice_helper.py --self-test
 
 The helper terminal prints every OSC command (`/ml/record/start`, `/ml/train`, …) and speech-start events.
 
-In the module **Values**:
+**Values** are the outputs a Mapping or State Machine can use:
 
 | Value | Meaning |
 |---|---|
-| Helper Online | Helper is answering OSC |
-| Status | Last action / helper message |
-| Helper State | `idle` / `recording` / `running` |
-| Audio State | `open`, `silent`, `no-input`, `error`, `demo` |
-| Mic Device | Device the helper opened |
-| Mic Level / Mic Peak | Live input meter — should move when you speak |
-| Last OSC Sent / Received | Last command out / message in |
-| Last Error | Last helper or script error |
-| Sample Count | Samples stored for the current Command Name |
+| Predicted Class | Latest predicted command |
+| Confidence | Confidence of Predicted Class |
+| Trigger | Fires when any command is recognized above threshold |
+| Lights, Go, … | One trigger named after each Command Name. Path example: `ML Voice > Lights` |
+
+Helper, mic, OSC, sample count, status, and errors live under collapsed **Parameters → Diagnostics**. They stay visible for setup and are not module outputs.
 
 ## Usage
 
-1. Start `ml_voice_helper.py`. `Helper Online` should stay true and `Mic Level` should move when you talk.
+1. Start `ml_voice_helper.py`. Open **Diagnostics**. `Helper Online` should stay true and `Mic Level` should move when you talk.
 2. Press **Refresh Devices**. Copy an index or name from **Devices** into **Input Device**, or leave `default`. Changing **Input Device** reopens the helper mic.
-3. Set **Command Name** (e.g. `Lights`), enable **Recording**. Status should say recording started and keep updating while you speak. Speak, then pause or turn Recording off. `Sample Count` should increase.
-4. Repeat for at least one more command (`Go`, `Stop`, …). After the first command, Status should say to record a second Command Name.
+3. Set **Command Name** (e.g. `Lights`). Values gains a **Lights** trigger. Enable **Recording**. Diagnostics **Status** should say recording started. Speak, then pause or turn Recording off. **Sample Count** should increase.
+4. Repeat for at least one more command (`Go`, `Stop`, …). Each name adds its own Values trigger. After the first command, Status should say to record a second Command Name.
 5. Press **Train**. Status becomes `Trained …`, or asks for a second Command Name if only one class has samples.
-6. Enable **Running**. Speak a command → `Predicted Class`, `Confidence`, and **Class Entered** update.
-7. Map in Chataigne as usual (e.g. Condition on `Predicted Class` / `Confidence` → MIDI).
+6. Enable **Running**. Speak a command. `Predicted Class` and `Confidence` update, **Trigger** fires, and the named trigger (for example **Lights**) fires.
+7. In State Machine, choose ML Voice as the action input and pick `ML Voice > Lights` or `ML Voice > Trigger`. Use `Predicted Class` or `Confidence` when the condition needs the class name or score.
 
 If Record / Train / Run seem to do nothing:
 
-- Watch **Status**, **Last OSC Sent**, **Last OSC Received**, **Last Error**.
+- Watch Diagnostics **Status**, **Last OSC Sent**, **Last OSC Received**, **Last Error**.
 - If Last OSC Sent updates but the helper terminal does **not** print `OSC /ml/record/start` (or `/ml/train`, `/ml/run`), Chataigne is not reaching the helper (wrong OSC output port, or helper bound to another port).
 - If Last OSC Sent updates but Last OSC Received stays on old `/ml/helper` / heartbeat only, helper is online one-way; look at the helper window for the command and any error.
 - If Mic Level stays ~0, the helper is not hearing the mic (`Audio State` = `silent` / `error` / `no-input`).
@@ -77,7 +74,7 @@ Overwrite these files in `~/Documents/Chataigne/modules/MLVoice` (keep your venv
 - `helper/ml_voice_helper.py`
 - `helper/requirements.txt`
 
-Then restart `ml_voice_helper.py` and in Chataigne use **Modules → Reload custom modules**. Remove and re-add **ML Voice** if the new Values (Mic Level, Last OSC Sent, …) do not appear.
+Then restart `ml_voice_helper.py` and in Chataigne use **Modules → Reload custom modules**. Remove and re-add **ML Voice** so Values only shows the detection outputs. A saved project can keep old Values until the module is added again.
 
 **Listen Mode**
 - **Energy Gate** — classify when speech energy rises (default).
