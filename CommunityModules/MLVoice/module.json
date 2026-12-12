@@ -1,0 +1,194 @@
+{
+  "name": "ML Voice",
+  "type": "OSC",
+  "path": "Custom",
+
+  "version": "0.1.0",
+  "description": "Supervised voice-command classifier via a Python helper sidecar (auto MFCC features). Train commands in-app, emit Predicted Class / Confidence / Triggers for Mappings.",
+  "url": "https://github.com/eightbit6510/Chataigne/tree/master/CommunityModules/MLVoice",
+  "downloadURL": "",
+
+  "hasInput": true,
+  "hasOutput": true,
+
+  "hideDefaultCommands": true,
+
+  "defaults": {
+    "autoAdd": false,
+    "autoFeedback": false,
+    "useHierarchy": false,
+    "OSC Outputs": {
+      "OSC Output": {
+        "local": true,
+        "remoteHost": "127.0.0.1",
+        "remotePort": 11011
+      }
+    },
+    "OSC Input": {
+      "localPort": 11012
+    }
+  },
+
+  "parameters": {
+    "Command Name": {
+      "type": "String",
+      "description": "Name of the voice command class to record (e.g. Lights).",
+      "default": "Lights"
+    },
+    "Recording": {
+      "type": "Boolean",
+      "description": "While on, spoken utterances are stored for Command Name.",
+      "default": false
+    },
+    "Train": {
+      "type": "Trigger",
+      "description": "Train the helper on recorded examples (needs 2+ classes)."
+    },
+    "Running": {
+      "type": "Boolean",
+      "description": "Enable live recognition.",
+      "default": false
+    },
+    "Listen Mode": {
+      "type": "Enum",
+      "description": "energy = classify when speech energy rises; ptt = only while Push To Talk is on.",
+      "default": "energy",
+      "options": {
+        "Energy Gate": "energy",
+        "Push To Talk": "ptt"
+      }
+    },
+    "Push To Talk": {
+      "type": "Boolean",
+      "description": "Hold/enable while speaking in Push To Talk mode.",
+      "default": false
+    },
+    "Confidence Threshold": {
+      "type": "Float",
+      "description": "Minimum confidence to fire Class Entered.",
+      "default": 0.55,
+      "min": 0,
+      "max": 1
+    },
+    "Ping Helper": {
+      "type": "Trigger",
+      "description": "Ask the helper for a heartbeat / state refresh."
+    },
+    "Clear Current Command": {
+      "type": "Trigger",
+      "description": "Delete samples for Command Name."
+    },
+    "Clear All": {
+      "type": "Trigger",
+      "description": "Delete all samples and the trained model in the helper."
+    },
+    "Save Model": {
+      "type": "Trigger",
+      "description": "Save examples+model in the helper data directory."
+    },
+    "Load Model": {
+      "type": "Trigger",
+      "description": "Load the last saved helper model."
+    },
+    "List Devices": {
+      "type": "Trigger",
+      "description": "Ask helper to list input devices (see Status / log)."
+    }
+  },
+
+  "hideDefaultParameters": [
+    "autoAdd",
+    "autoRange",
+    "autoFeedback",
+    "useHierarchy",
+    "colorMode",
+    "booleanMode",
+    "splitArguments"
+  ],
+
+  "scripts": [
+    "moduleScript.js"
+  ],
+
+  "values": {
+    "Helper Online": {
+      "type": "Boolean",
+      "description": "Helper answered recently.",
+      "default": false,
+      "readOnly": true
+    },
+    "Trained": {
+      "type": "Boolean",
+      "description": "Helper has a trained model.",
+      "default": false,
+      "readOnly": true
+    },
+    "Status": {
+      "type": "String",
+      "description": "Last status message from the helper.",
+      "default": "Waiting for helper",
+      "readOnly": true
+    },
+    "Predicted Class": {
+      "type": "String",
+      "description": "Latest predicted command.",
+      "default": "",
+      "readOnly": true
+    },
+    "Confidence": {
+      "type": "Float",
+      "description": "Confidence of Predicted Class.",
+      "default": 0,
+      "min": 0,
+      "max": 1,
+      "readOnly": true
+    },
+    "Sample Count": {
+      "type": "Integer",
+      "description": "Sample count for the current Command Name (from helper).",
+      "default": 0,
+      "readOnly": true
+    },
+    "Classes": {
+      "type": "String",
+      "description": "Known classes (CSV) reported by the helper.",
+      "default": "",
+      "readOnly": true
+    },
+    "Last Command": {
+      "type": "String",
+      "description": "Last command that crossed the confidence threshold.",
+      "default": "",
+      "readOnly": true
+    },
+    "Class Entered": {
+      "type": "Trigger",
+      "description": "Fires when a command is recognized above threshold."
+    },
+    "Last Error": {
+      "type": "String",
+      "description": "Last error from the helper.",
+      "default": "",
+      "readOnly": true
+    }
+  },
+
+  "commands": {
+    "Ping Helper": {
+      "menu": "Helper",
+      "callback": "cmdPing"
+    },
+    "Train": {
+      "menu": "Learning",
+      "callback": "cmdTrain"
+    },
+    "Save Model": {
+      "menu": "Learning",
+      "callback": "cmdSave"
+    },
+    "Load Model": {
+      "menu": "Learning",
+      "callback": "cmdLoad"
+    }
+  }
+}
