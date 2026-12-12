@@ -14,8 +14,6 @@ var lastPingAt = 0;
 var lastCommandAt = 0;
 var lastCommandLabel = "";
 var waitingForReply = false;
-var ignoreRecordingFeedback = false;
-var COMMAND_WINDOW_COUNT = 8;
 
 function nowMs()
 {
@@ -108,296 +106,18 @@ function ensureOscPorts()
 	}
 }
 
-function voiceCommands()
-{
-	if (local.parameters && local.parameters.commands) return local.parameters.commands;
-	return null;
-}
-
-function commandWindowAt(index)
-{
-	var list = voiceCommands();
-	if (!list) return null;
-	if (index == 1) return list.command1;
-	if (index == 2) return list.command2;
-	if (index == 3) return list.command3;
-	if (index == 4) return list.command4;
-	if (index == 5) return list.command5;
-	if (index == 6) return list.command6;
-	if (index == 7) return list.command7;
-	if (index == 8) return list.command8;
-	return null;
-}
-
-function commandValue(index, suffix)
-{
-	if (!local.values) return null;
-	if (index == 1)
-	{
-		if (suffix == "Name") return local.values.command1Name;
-		if (suffix == "IfTrue") return local.values.command1IfTrue;
-		if (suffix == "Detected") return local.values.command1Detected;
-	}
-	if (index == 2)
-	{
-		if (suffix == "Name") return local.values.command2Name;
-		if (suffix == "IfTrue") return local.values.command2IfTrue;
-		if (suffix == "Detected") return local.values.command2Detected;
-	}
-	if (index == 3)
-	{
-		if (suffix == "Name") return local.values.command3Name;
-		if (suffix == "IfTrue") return local.values.command3IfTrue;
-		if (suffix == "Detected") return local.values.command3Detected;
-	}
-	if (index == 4)
-	{
-		if (suffix == "Name") return local.values.command4Name;
-		if (suffix == "IfTrue") return local.values.command4IfTrue;
-		if (suffix == "Detected") return local.values.command4Detected;
-	}
-	if (index == 5)
-	{
-		if (suffix == "Name") return local.values.command5Name;
-		if (suffix == "IfTrue") return local.values.command5IfTrue;
-		if (suffix == "Detected") return local.values.command5Detected;
-	}
-	if (index == 6)
-	{
-		if (suffix == "Name") return local.values.command6Name;
-		if (suffix == "IfTrue") return local.values.command6IfTrue;
-		if (suffix == "Detected") return local.values.command6Detected;
-	}
-	if (index == 7)
-	{
-		if (suffix == "Name") return local.values.command7Name;
-		if (suffix == "IfTrue") return local.values.command7IfTrue;
-		if (suffix == "Detected") return local.values.command7Detected;
-	}
-	if (index == 8)
-	{
-		if (suffix == "Name") return local.values.command8Name;
-		if (suffix == "IfTrue") return local.values.command8IfTrue;
-		if (suffix == "Detected") return local.values.command8Detected;
-	}
-	return null;
-}
-
-function ifTrueLabel(cc)
-{
-	var label = "";
-	if (cc && cc.ifTrue && cc.ifTrue.get) label = "" + cc.ifTrue.get();
-	if (label == "") label = commandNameOf(cc);
-	return label;
-}
-
-function syncCommandValues()
-{
-	var i = 0;
-	var cc = null;
-	for (i = 1; i <= COMMAND_WINDOW_COUNT; i++)
-	{
-		cc = commandWindowAt(i);
-		safeSet(commandValue(i, "Name"), commandNameOf(cc));
-		safeSet(commandValue(i, "IfTrue"), ifTrueLabel(cc));
-	}
-}
-
-function setConnected(on)
-{
-	safeSet(local.values.helperOnline, on);
-	safeSet(local.values.connected, on);
-	if (local.parameters && local.parameters.connected) safeSet(local.parameters.connected, on);
-}
-
-function collapseSection(cc)
-{
-	if (cc && cc.setCollapsed) cc.setCollapsed(true);
-}
-
-function collapseOscSections()
-{
-	if (!local.parameters) return;
-	collapseSection(local.parameters.oscInput);
-	collapseSection(local.parameters.oscOutputs);
-	if (local.parameters.oscOutputs)
-	{
-		collapseSection(local.parameters.oscOutputs.oscOutput);
-		if (local.parameters.oscOutputs.getItemAt)
-			collapseSection(local.parameters.oscOutputs.getItemAt(0));
-	}
-	collapseSection(local.parameters.passThrough);
-}
-
-function commandNameOf(cc)
-{
-	if (!cc || !cc.commandName || !cc.commandName.get) return "";
-	return "" + cc.commandName.get();
-}
-
-function sameControl(a, b)
-{
-	if (!a || !b) return false;
-	if (a.is && a.is(b)) return true;
-	if (a == b) return true;
-	return false;
-}
-
-function windowTitle(index, cc)
-{
-	var name = commandNameOf(cc);
-	if (name != "") return "Command " + index + " (" + name + ")";
-	return "Command " + index;
-}
-
-function ensureVoiceCommands()
-{
-	var i = 0;
-	var found = 0;
-	for (i = 1; i <= COMMAND_WINDOW_COUNT; i++)
-	{
-		if (commandWindowAt(i)) found = found + 1;
-	}
-	if (found == 0)
-		setError("Voice Commands windows are missing. Reload custom modules and re-add ML Voice.");
-	else
-		script.log("ML Voice command windows ready: " + found);
-}
-
-function addCommandWindow()
-{
-	var i = 0;
-	var cc = null;
-	for (i = 1; i <= COMMAND_WINDOW_COUNT; i++)
-	{
-		cc = commandWindowAt(i);
-		if (cc && commandNameOf(cc) == "")
-		{
-			setStatus("Open " + windowTitle(i, cc) + ", set Command Name, then turn Recording on.");
-			return;
-		}
-	}
-	setStatus("All " + COMMAND_WINDOW_COUNT + " command windows already have a Command Name. Clear one with Remove Command to reuse it.");
-}
-
-function findCommandByName(name)
-{
-	var i = 0;
-	var cc = null;
-	for (i = 1; i <= COMMAND_WINDOW_COUNT; i++)
-	{
-		cc = commandWindowAt(i);
-		if (commandNameOf(cc) == name) return cc;
-	}
-	return null;
-}
-
-function anyRecording()
-{
-	var i = 0;
-	var cc = null;
-	for (i = 1; i <= COMMAND_WINDOW_COUNT; i++)
-	{
-		cc = commandWindowAt(i);
-		if (cc && cc.record && cc.record.get && cc.record.get()) return true;
-	}
-	return false;
-}
-
-function stopOtherRecordings(keepIndex)
-{
-	var i = 0;
-	var cc = null;
-	ignoreRecordingFeedback = true;
-	for (i = 1; i <= COMMAND_WINDOW_COUNT; i++)
-	{
-		if (i == keepIndex) continue;
-		cc = commandWindowAt(i);
-		if (cc && cc.record && cc.record.get && cc.record.get())
-			cc.record.set(false);
-		if (cc && cc.recording) safeSet(cc.recording, false);
-	}
-	ignoreRecordingFeedback = false;
-}
-
-function stopAnyRecording()
-{
-	stopOtherRecordings(0);
-}
-
-function commandIndexFromParam(param)
-{
-	var i = 0;
-	var cc = null;
-	if (!param) return 0;
-	for (i = 1; i <= COMMAND_WINDOW_COUNT; i++)
-	{
-		cc = commandWindowAt(i);
-		if (!cc) continue;
-		if (sameControl(param, cc.commandName)) return i;
-		if (sameControl(param, cc.record)) return i;
-		if (sameControl(param, cc.recording)) return i;
-		if (sameControl(param, cc.sampleCount)) return i;
-		if (sameControl(param, cc.train)) return i;
-		if (sameControl(param, cc.ifTrue)) return i;
-		if (sameControl(param, cc.clearCurrentCommand)) return i;
-	}
-	return 0;
-}
-
-function setCommandSamples(name, count)
-{
-	var cc = findCommandByName(name);
-	if (cc && cc.sampleCount) safeSet(cc.sampleCount, count);
-	safeSet(local.values.sampleCount, count);
-}
-
-function clearAllCommandSamples()
-{
-	var i = 0;
-	var cc = null;
-	for (i = 1; i <= COMMAND_WINDOW_COUNT; i++)
-	{
-		cc = commandWindowAt(i);
-		if (cc && cc.sampleCount) safeSet(cc.sampleCount, 0);
-	}
-	safeSet(local.values.sampleCount, 0);
-}
-
-function fireDetectedCommand(className)
-{
-	var i = 0;
-	var cc = null;
-	var fired = false;
-	for (i = 1; i <= COMMAND_WINDOW_COUNT; i++)
-	{
-		cc = commandWindowAt(i);
-		if (commandNameOf(cc) != className) continue;
-		safeSet(commandValue(i, "Name"), className);
-		safeSet(commandValue(i, "IfTrue"), ifTrueLabel(cc));
-		safeSet(local.values.lastIfTrue, ifTrueLabel(cc));
-		if (commandValue(i, "Detected") && commandValue(i, "Detected").trigger)
-			commandValue(i, "Detected").trigger();
-		fired = true;
-	}
-	if (!fired) safeSet(local.values.lastIfTrue, className);
-}
-
 function init()
 {
 	script.setUpdateRate(4);
 	enableScriptLog();
 	script.log("ML Voice module init - helper must listen on 11011, Chataigne receives on 11012");
-	setConnected(false);
+	safeSet(local.values.helperOnline, false);
 	safeSet(local.values.helperState, "idle");
-	syncCommandValues();
-	collapseOscSections();
 	safeSet(local.values.audioState, "unknown");
 	safeSet(local.values.micDevice, "");
 	safeSet(local.values.micLevel, 0);
 	safeSet(local.values.micPeak, 0);
-	setStatus("Waiting for helper. Start ml_voice_helper.py, set Audio Input Device, then open a command window and Record.");
-	ensureVoiceCommands();
+	setStatus("Waiting for helper. Start ml_voice_helper.py, set Input Device, then Record.");
 	ensureOscPorts();
 	sendThreshold();
 	sendListenMode();
@@ -421,7 +141,7 @@ function update(deltaTime)
 	{
 		if (local.values.helperOnline.get())
 		{
-			setConnected(false);
+			safeSet(local.values.helperOnline, false);
 			setStatus("Helper offline - no OSC from 11012. Is ml_voice_helper.py running?");
 		}
 	}
@@ -444,11 +164,10 @@ function sendThreshold()
 function sendInputDevice()
 {
 	var spec = "default";
-	if (local.parameters.audioInputDevice)
-		spec = "" + local.parameters.audioInputDevice.get();
+	if (local.parameters.inputDevice)
+		spec = "" + local.parameters.inputDevice.get();
 	if (spec == "") spec = "default";
-	safeSet(local.values.audioInputDevice, spec);
-	setStatus("Audio Input Device " + spec + " sent - watch Mic Device and Mic Level");
+	setStatus("Input Device " + spec + " sent - watch Mic Device and Mic Level");
 	sendOsc("/ml/device", spec);
 }
 
@@ -480,72 +199,26 @@ function moduleParameterChanged(param)
 	if (!param) return;
 	script.log("ML Voice parameter: " + param.name);
 
-	var commandIndex = commandIndexFromParam(param);
-	var command = commandWindowAt(commandIndex);
-
-	if (isParam(param, "addCommand", "Add Command"))
+	if (isParam(param, "recording", "Recording"))
 	{
-		addCommandWindow();
-		return;
-	}
-
-	if (commandIndex > 0 && isParam(param, "record", "Record"))
-	{
-		if (ignoreRecordingFeedback) return;
 		if (param.get())
 		{
-			var name = commandNameOf(command);
+			var name = local.parameters.commandName.get();
 			if (name == "")
 			{
-				setError("Set Command Name first (for example Lights), then turn Record on.");
-				ignoreRecordingFeedback = true;
-				param.set(false);
-				ignoreRecordingFeedback = false;
-				if (command && command.recording) safeSet(command.recording, false);
+				setError("Set Command Name first (for example Lights), then turn Recording on.");
+				local.parameters.recording.set(false);
 				return;
 			}
-			stopOtherRecordings(commandIndex);
-			if (command && command.recording) safeSet(command.recording, true);
 			local.parameters.running.set(false);
-			setStatus("Recording " + name + " in " + windowTitle(commandIndex, command) + " - speak, then pause. Watch Mic Level and Sample Count.");
+			setStatus("Recording " + name + " - speak, then pause. Watch Mic Level and Sample Count.");
 			sendOsc("/ml/record/start", name);
 		}
 		else
 		{
-			if (command && command.recording) safeSet(command.recording, false);
-			setStatus("Record stop sent. If Sample Count is still 0, speak while Record is on, then pause.");
+			setStatus("Record stop sent. If Sample Count is still 0, speak while Recording is on, then pause.");
 			sendOsc("/ml/record/stop");
 		}
-		return;
-	}
-
-	if (commandIndex > 0 && (isParam(param, "commandName", "Command Name") || isParam(param, "ifTrue", "If True")))
-	{
-		syncCommandValues();
-		var cmd = commandNameOf(command);
-		if (cmd == "")
-			setStatus("Set Command Name (for example Lights) before Record.");
-		else
-			setStatus(windowTitle(commandIndex, command) + " is ready. If True fires Values Command " + commandIndex + " Detected.");
-		return;
-	}
-
-	if (commandIndex > 0 && isParam(param, "train", "Train"))
-	{
-		cmdTrain();
-		return;
-	}
-
-	if (commandIndex > 0 && isParam(param, "clearCurrentCommand", "Clear Current Command"))
-	{
-		var cname = commandNameOf(command);
-		if (cname != "")
-		{
-			setStatus("Clear sent for " + cname);
-			sendOsc("/ml/clear", cname);
-		}
-		else
-			setError("Set Command Name before Clear Current Command");
 		return;
 	}
 
@@ -553,7 +226,7 @@ function moduleParameterChanged(param)
 	{
 		if (param.get())
 		{
-			stopAnyRecording();
+			local.parameters.recording.set(false);
 			setStatus("Run start sent - speak a trained command");
 			sendOsc("/ml/record/stop");
 			sendOsc("/ml/run", 1);
@@ -584,16 +257,34 @@ function moduleParameterChanged(param)
 		return;
 	}
 
+	if (isParam(param, "train", "Train"))
+	{
+		cmdTrain();
+		return;
+	}
+
 	if (isParam(param, "pingHelper", "Ping Helper"))
 	{
 		cmdPing();
 		return;
 	}
 
+	if (isParam(param, "clearCurrentCommand", "Clear Current Command"))
+	{
+		var cname = local.parameters.commandName.get();
+		if (cname != "")
+		{
+			setStatus("Clear sent for " + cname);
+			sendOsc("/ml/clear", cname);
+		}
+		else
+			setError("Set Command Name before Clear Current Command");
+		return;
+	}
+
 	if (isParam(param, "clearAll", "Clear All"))
 	{
 		setStatus("Clear all sent");
-		clearAllCommandSamples();
 		sendOsc("/ml/clear_all");
 		return;
 	}
@@ -610,18 +301,26 @@ function moduleParameterChanged(param)
 		return;
 	}
 
-	if (isParam(param, "audioInputDevice", "Audio Input Device"))
+	if (isParam(param, "refreshDevices", "Refresh Devices") || isParam(param, "listDevices", "List Devices"))
+	{
+		cmdRefreshDevices();
+		return;
+	}
+
+	if (isParam(param, "inputDevice", "Input Device"))
 	{
 		sendInputDevice();
 		return;
 	}
-}
 
-function moduleValueChanged(value)
-{
-	if (!value) return;
-	if (isParam(value, "refreshDevices", "Refresh Devices"))
-		cmdRefreshDevices();
+	if (isParam(param, "commandName", "Command Name"))
+	{
+		var cmd = "" + local.parameters.commandName.get();
+		if (cmd == "")
+			setStatus("Set Command Name (for example Lights) before Recording.");
+		else
+			setStatus("Command Name is " + cmd + ". Turn Recording on, speak, then pause.");
+	}
 }
 
 function isCommandReply(address)
@@ -652,13 +351,13 @@ function oscEvent(address, args)
 
 	if (address == "/ml/pong" || address == "/ml/helper")
 	{
-		setConnected(true);
+		safeSet(local.values.helperOnline, true);
 		return;
 	}
 
 	if (address == "/ml/heartbeat")
 	{
-		setConnected(true);
+		safeSet(local.values.helperOnline, true);
 		if (args.length >= 1) safeSet(local.values.helperState, "" + args[0]);
 		if (args.length >= 2) safeSet(local.values.audioState, "" + args[1]);
 		if (args.length >= 3) safeSet(local.values.micDevice, "" + args[2]);
@@ -717,7 +416,8 @@ function oscEvent(address, args)
 	{
 		var cls = "" + args[0];
 		var count = args[1];
-		setCommandSamples(cls, count);
+		if (cls == local.parameters.commandName.get() || local.parameters.recording.get())
+			safeSet(local.values.sampleCount, count);
 		return;
 	}
 
@@ -737,7 +437,6 @@ function oscEvent(address, args)
 		safeSet(local.values.confidence, conf);
 		safeSet(local.values.lastCommand, trigClass);
 		local.values.classEntered.trigger();
-		fireDetectedCommand(trigClass);
 		setStatus("Heard: " + trigClass);
 		return;
 	}
@@ -746,14 +445,14 @@ function oscEvent(address, args)
 	{
 		safeSet(local.values.devices, "" + args[0]);
 		script.log("ML Voice devices: " + args[0]);
-		setStatus("Devices: " + args[0] + " . Set Audio Input Device to default, an index, or a name from this list.");
+		setStatus("Devices: " + args[0] + " . Set Input Device to default, an index, or a name from this list.");
 	}
 }
 
 function maybeWarnSilentMic()
 {
 	var audio = "" + local.values.audioState.get();
-	var recording = anyRecording();
+	var recording = local.parameters.recording.get();
 	var running = local.parameters.running.get();
 	if ((recording || running) && (audio == "silent" || audio == "no-input"))
 		setStatus("Mic is " + audio + " - check device / macOS Microphone permission for Terminal or Python");
@@ -762,7 +461,7 @@ function maybeWarnSilentMic()
 function markHelperAlive()
 {
 	lastHelperSeen = nowMs();
-	setConnected(true);
+	safeSet(local.values.helperOnline, true);
 }
 
 function cmdPing()
@@ -773,20 +472,20 @@ function cmdPing()
 
 function cmdRefreshDevices()
 {
-	setStatus("Refreshing input devices. Then set Audio Input Device to default, an index, or a name.");
+	setStatus("Refreshing input devices. Then set Input Device to default, an index, or a name.");
 	sendOsc("/ml/list_devices");
 }
 
 function cmdTrain()
 {
-	stopAnyRecording();
+	local.parameters.recording.set(false);
 	sendOsc("/ml/record/stop");
 	var classes = "" + local.values.classes.get();
 	var samples = local.values.sampleCount.get();
 	if (classes == "" && samples == 0)
-		setStatus("Train sent, but no samples yet. Open a command window, set Command Name, turn Recording on, speak, then pause or stop Recording.");
+		setStatus("Train sent, but no samples yet. Set Command Name, turn Recording on, speak, then pause or stop Recording.");
 	else if (classes.indexOf(",") < 0)
-		setStatus("Train sent. One Command Name has samples. Add or open a second command window, record it, then Train.");
+		setStatus("Train sent. One Command Name has samples. Record a second Command Name, then Train.");
 	else
 		setStatus("Train sent - helper needs samples for 2+ Command Names");
 	sendOsc("/ml/train");
