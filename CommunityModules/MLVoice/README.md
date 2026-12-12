@@ -48,13 +48,21 @@ In the module **Values**:
 | Last Error | Last helper or script error |
 | Sample Count | Samples stored for the current Command Name |
 
+## Parameters
+
+**Input Device** and **Refresh Devices** are the first ML Voice parameters. This module is an OSC custom module, so Chataigne still draws the inherited **OSC Input** and **OSC Outputs** sections after the parameter list. Those stay on `11012` and `127.0.0.1:11011`.
+
+**Voice Commands** is the last section. **Command 1** starts collapsed. Open it for **Command Name**, **Recording**, **Sample Count**, **Train**, **Clear Current Command**, and **Remove Command**. **Add Command** adds another collapsed window. The window title follows Command Name, so the list is the command overview. Only one Recording switch can be on. Train on any window trains every recorded command.
+
+A copied custom module cannot create the yellow **+** manager used by DMX **Output Universes**. That button exists only on a `BaseManager`, and `module.json` can declare containers, not managers. **Add Command** is the add control that works on a stock Chataigne after copying this folder.
+
 ## Usage
 
 1. Start `ml_voice_helper.py`. `Helper Online` should stay true and `Mic Level` should move when you talk.
 2. Press **Refresh Devices**. Copy an index or name from **Devices** into **Input Device**, or leave `default`. Changing **Input Device** reopens the helper mic.
-3. Set **Command Name** (e.g. `Lights`), enable **Recording**. Status should say recording started and keep updating while you speak. Speak, then pause or turn Recording off. `Sample Count` should increase.
-4. Repeat for at least one more command (`Go`, `Stop`, …). After the first command, Status should say to record a second Command Name.
-5. Press **Train**. Status becomes `Trained …`, or asks for a second Command Name if only one class has samples.
+3. Open **Voice Commands → Command 1**, set **Command Name** (e.g. `Lights`), enable **Recording**. Status should say recording started and keep updating while you speak. Speak, then pause or turn Recording off. That window's `Sample Count` should increase.
+4. Press **Add Command**, then record at least one more command (`Go`, `Stop`, …). After the first command, Status should say to record a second Command Name.
+5. Press **Train** in any command window. Status becomes `Trained …`, or asks for a second Command Name if only one class has samples.
 6. Enable **Running**. Speak a command → `Predicted Class`, `Confidence`, and **Class Entered** update.
 7. Map in Chataigne as usual (e.g. Condition on `Predicted Class` / `Confidence` → MIDI).
 
@@ -86,7 +94,8 @@ Then restart `ml_voice_helper.py` and in Chataigne use **Modules → Reload cust
 ## Notes
 
 - Small vocabulary, speaker-dependent; not free-form speech-to-text.
-- The helper opens the microphone; avoid opening the same device in Sound Card at the same time. Pick another input with **Input Device**, or start the helper with `--device`. The **Input Device** parameter is saved with the Chataigne project.
+- The helper opens the microphone itself through PortAudio (`sounddevice`). It does not use the **Sound Card** module, its JUCE audio device, or its parameters (`Input Gain`, `Input Volumes`, `Activity Threshold`, …). **Input Device** only tells the helper which PortAudio input to open. Do not open the same physical input in Sound Card and the helper at the same time. Pick another input with **Input Device**, or start the helper with `--device`. The **Input Device** parameter is saved with the Chataigne project.
+- OSC for this module stays on send `11011` / receive `11012`. Those ports are the helper link, not Sound Card.
 - Models save under `~/.chataigne/mlvoice/` by default (**Save Model** / **Load Model**).
 - MIDI / DMX / etc. stay outside this module via Chataigne mappings.
 

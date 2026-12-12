@@ -3,7 +3,7 @@
   "type": "OSC",
   "path": "Custom",
 
-  "version": "0.1.4",
+  "version": "0.1.5",
   "description": "Supervised voice-command classifier via a Python helper sidecar (auto MFCC features). Train commands in-app, emit Predicted Class / Confidence / Triggers for Mappings.",
   "url": "https://github.com/eightbit6510/Chataigne/tree/master/CommunityModules/MLVoice",
   "downloadURL": "",
@@ -31,28 +31,18 @@
   },
 
   "parameters": {
-    "Command Name": {
-      "type": "String",
-      "description": "Name of the voice command class to record (e.g. Lights). Required before Recording.",
-      "default": "Lights"
-    },
     "Input Device": {
       "type": "String",
-      "description": "Mic/input to open. Empty or default = system default. Or a device index, 'index:name', or part of the device name. Press Refresh Devices first.",
+      "description": "Mic/input the helper opens. Empty or default = system default. Or a device index, 'index:name', or part of the device name. Press Refresh Devices first. This is the helper microphone, not the Sound Card module device.",
       "default": "default"
     },
     "Refresh Devices": {
       "type": "Trigger",
       "description": "Ask the helper to list input devices. Copy an index or name into Input Device."
     },
-    "Recording": {
-      "type": "Boolean",
-      "description": "While on, spoken utterances are stored for Command Name.",
-      "default": false
-    },
-    "Train": {
+    "List Devices": {
       "type": "Trigger",
-      "description": "Train the helper on recorded examples (needs 2+ classes)."
+      "description": "Same as Refresh Devices: list helper input devices."
     },
     "Running": {
       "type": "Boolean",
@@ -84,10 +74,6 @@
       "type": "Trigger",
       "description": "Ask the helper for a heartbeat / state refresh."
     },
-    "Clear Current Command": {
-      "type": "Trigger",
-      "description": "Delete samples for Command Name."
-    },
     "Clear All": {
       "type": "Trigger",
       "description": "Delete all samples and the trained model in the helper."
@@ -100,9 +86,47 @@
       "type": "Trigger",
       "description": "Load the last saved helper model."
     },
-    "List Devices": {
-      "type": "Trigger",
-      "description": "Same as Refresh Devices: list helper input devices."
+    "Voice Commands": {
+      "type": "Container",
+      "collapsed": false,
+      "Add Command": {
+        "type": "Trigger",
+        "description": "Add another collapsed command window under Voice Commands."
+      },
+      "Command 1": {
+        "type": "Container",
+        "collapsed": true,
+        "Command Name": {
+          "type": "String",
+          "description": "Name of this voice command class (e.g. Lights). Required before Recording.",
+          "default": "Lights"
+        },
+        "Recording": {
+          "type": "Boolean",
+          "description": "While on, spoken utterances are stored for this Command Name. Only one command records at a time.",
+          "default": false
+        },
+        "Sample Count": {
+          "type": "Integer",
+          "description": "Samples stored for this Command Name.",
+          "default": 0,
+          "min": 0,
+          "max": 100000,
+          "readOnly": true
+        },
+        "Train": {
+          "type": "Trigger",
+          "description": "Train the helper on every recorded command. Needs samples for 2+ Command Names."
+        },
+        "Clear Current Command": {
+          "type": "Trigger",
+          "description": "Delete samples for this Command Name."
+        },
+        "Remove Command": {
+          "type": "Trigger",
+          "description": "Remove this command window. If it has a Command Name, also clears those samples."
+        }
+      }
     }
   },
 
@@ -207,7 +231,7 @@
     },
     "Sample Count": {
       "type": "Integer",
-      "description": "Sample count for the current Command Name (from helper).",
+      "description": "Sample count for the command that just recorded or was cleared.",
       "default": 0,
       "readOnly": true
     },

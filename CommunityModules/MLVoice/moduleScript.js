@@ -14,6 +14,8 @@ var lastPingAt = 0;
 var lastCommandAt = 0;
 var lastCommandLabel = "";
 var waitingForReply = false;
+var ignoreRecordingFeedback = false;
+var nextCommandIndex = 2;
 
 function nowMs()
 {
@@ -106,6 +108,213 @@ function ensureOscPorts()
 	}
 }
 
+function voiceCommands()
+{
+	if (local.parameters && local.parameters.voiceCommands) return local.parameters.voiceCommands;
+	return null;
+}
+
+function commandWindows()
+{
+	var list = voiceCommands();
+	if (!list || !list.getContainers) return [];
+	return list.getContainers();
+}
+
+function commandNameOf(cc)
+{
+	if (!cc || !cc.commandName || !cc.commandName.get) return "";
+	return "" + cc.commandName.get();
+}
+
+function isCommandWindow(cc)
+{
+	if (!cc) return false;
+	if (cc.commandName || cc.recording || cc.clearCurrentCommand) return true;
+	return false;
+}
+
+function ensureCommandControls(cc, defaultName)
+{
+	if (!cc) return;
+	if (!cc.commandName && cc.addStringParameter)
+		cc.addStringParameter("Command Name", "Name of this voice command class. Required before Recording.", defaultName);
+	if (!cc.recording && cc.addBoolParameter)
+		cc.addBoolParameter("Recording", "While on, spoken utterances are stored for this Command Name.", false);
+	if (!cc.sampleCount && cc.addIntParameter)
+		cc.addIntParameter("Sample Count", "Samples stored for this Command Name.", 0, 0, 100000);
+	if (!cc.train && cc.addTrigger)
+		cc.addTrigger("Train", "Train the helper on every recorded command. Needs 2+ Command Names.");
+	if (!cc.clearCurrentCommand && cc.addTrigger)
+		cc.addTrigger("Clear Current Command", "Delete samples for this Command Name.");
+	if (!cc.removeCommand && cc.addTrigger)
+		cc.addTrigger("Remove Command", "Remove this command window and clear its samples.");
+	if (cc.setCollapsed) cc.setCollapsed(true);
+	syncCommandTitle(cc);
+}
+
+function syncCommandTitle(cc)
+{
+	if (!cc || !cc.setName) return;
+	var label = commandNameOf(cc);
+	if (label == "") label = cc.niceName ? ("" + cc.niceName) : "Command";
+	var stable = cc.name ? ("" + cc.name) : label;
+	cc.setName(label, stable);
+}
+
+function ensureVoiceCommands()
+{
+	var list = voiceCommands();
+	if (!list)
+	{
+		if (local.parameters && local.parameters.addContainer)
+			list = local.parameters.addContainer("Voice Commands");
+	}
+	if (!list) return;
+
+	if (!list.addCommand && list.addTrigger)
+		list.addTrigger("Add Command", "Add another collapsed command window under Voice Commands.");
+
+	var windows = commandWindows();
+	var found = 0;
+	var i = 0;
+	if (!windows) windows = [];
+	for (i = 0; i < windows.length; i++)
+	{
+		if (!isCommandWindow(windows[i]) && !(windows[i] && windows[i].name == "command1")) continue;
+		ensureCommandControls(windows[i], "Lights");
+		found = found + 1;
+	}
+
+	if (found == 0)
+	{
+		var first = list.addContainer("Command 1");
+		ensureCommandControls(first, "Lights");
+	}
+}
+
+function nextCommandTitle()
+{
+	var list = voiceCommands();
+	var n = nextCommandIndex;
+	var title = "Command " + n;
+	while (list && list.getChild && list.getChild(title))
+	{
+		n = n + 1;
+		title = "Command " + n;
+	}
+	nextCommandIndex = n + 1;
+	return title;
+}
+
+function addCommandWindow()
+{
+	var list = voiceCommands();
+	if (!list || !list.addContainer)
+	{
+		setError("Voice Commands list is missing");
+		return;
+	}
+	var title = nextCommandTitle();
+	var cc = list.addContainer(title);
+	ensureCommandControls(cc, "");
+	if (cc && cc.setCollapsed) cc.setCollapsed(false);
+	setStatus("Added " + title + ". Set its Command Name, then turn Recording on.");
+}
+
+function findCommandByName(name)
+{
+	var windows = commandWindows();
+	var i = 0;
+	for (i = 0; i < windows.length; i++)
+	{
+		if (commandNameOf(windows[i]) == name) return windows[i];
+	}
+	return null;
+}
+
+function anyRecording()
+{
+	var windows = commandWindows();
+	var i = 0;
+	for (i = 0; i < windows.length; i++)
+	{
+		if (windows[i] && windows[i].recording && windows[i].recording.get && windows[i].recording.get())
+			return true;
+	}
+	return false;
+}
+
+function stopOtherRecordings(keep)
+{
+	var windows = commandWindows();
+	var i = 0;
+	var keepName = "";
+	if (keep && keep.name) keepName = "" + keep.name;
+	ignoreRecordingFeedback = true;
+	for (i = 0; i < windows.length; i++)
+	{
+		if (!windows[i]) continue;
+		if (keepName != "" && windows[i].name == keepName) continue;
+		if (windows[i].recording && windows[i].recording.get && windows[i].recording.get())
+			windows[i].recording.set(false);
+	}
+	ignoreRecordingFeedback = false;
+}
+
+function stopAnyRecording()
+{
+	stopOtherRecordings(null);
+}
+
+function commandFromParam(param)
+{
+	if (!param || !param.getParent) return null;
+	var parent = param.getParent();
+	if (isCommandWindow(parent)) return parent;
+	return null;
+}
+
+function setCommandSamples(name, count)
+{
+	var cc = findCommandByName(name);
+	if (cc && cc.sampleCount) safeSet(cc.sampleCount, count);
+	safeSet(local.values.sampleCount, count);
+}
+
+function clearAllCommandSamples()
+{
+	var windows = commandWindows();
+	var i = 0;
+	for (i = 0; i < windows.length; i++)
+	{
+		if (windows[i] && windows[i].sampleCount) safeSet(windows[i].sampleCount, 0);
+	}
+	safeSet(local.values.sampleCount, 0);
+}
+
+function removeCommandWindow(cc)
+{
+	var list = voiceCommands();
+	if (!cc || !list || !list.removeContainer) return;
+	var name = commandNameOf(cc);
+	if (cc.recording && cc.recording.get && cc.recording.get())
+	{
+		ignoreRecordingFeedback = true;
+		cc.recording.set(false);
+		ignoreRecordingFeedback = false;
+		sendOsc("/ml/record/stop");
+	}
+	if (name != "")
+	{
+		setStatus("Removing " + name + " and clearing its samples");
+		sendOsc("/ml/clear", name);
+	}
+	var key = cc.name ? ("" + cc.name) : "";
+	if (key != "") list.removeContainer(key);
+	else if (cc.niceName) list.removeContainer("" + cc.niceName);
+}
+
 function init()
 {
 	script.setUpdateRate(4);
@@ -117,7 +326,8 @@ function init()
 	safeSet(local.values.micDevice, "");
 	safeSet(local.values.micLevel, 0);
 	safeSet(local.values.micPeak, 0);
-	setStatus("Waiting for helper. Start ml_voice_helper.py, set Input Device, then Record.");
+	setStatus("Waiting for helper. Start ml_voice_helper.py, set Input Device, then open a command window and Record.");
+	ensureVoiceCommands();
 	ensureOscPorts();
 	sendThreshold();
 	sendListenMode();
@@ -199,17 +409,29 @@ function moduleParameterChanged(param)
 	if (!param) return;
 	script.log("ML Voice parameter: " + param.name);
 
-	if (isParam(param, "recording", "Recording"))
+	var command = commandFromParam(param);
+
+	if (isParam(param, "addCommand", "Add Command"))
 	{
+		addCommandWindow();
+		return;
+	}
+
+	if (command && isParam(param, "recording", "Recording"))
+	{
+		if (ignoreRecordingFeedback) return;
 		if (param.get())
 		{
-			var name = local.parameters.commandName.get();
+			var name = commandNameOf(command);
 			if (name == "")
 			{
 				setError("Set Command Name first (for example Lights), then turn Recording on.");
-				local.parameters.recording.set(false);
+				ignoreRecordingFeedback = true;
+				param.set(false);
+				ignoreRecordingFeedback = false;
 				return;
 			}
+			stopOtherRecordings(command);
 			local.parameters.running.set(false);
 			setStatus("Recording " + name + " - speak, then pause. Watch Mic Level and Sample Count.");
 			sendOsc("/ml/record/start", name);
@@ -222,11 +444,47 @@ function moduleParameterChanged(param)
 		return;
 	}
 
+	if (command && isParam(param, "commandName", "Command Name"))
+	{
+		syncCommandTitle(command);
+		var cmd = commandNameOf(command);
+		if (cmd == "")
+			setStatus("Set Command Name (for example Lights) before Recording.");
+		else
+			setStatus("Command Name is " + cmd + ". Turn Recording on, speak, then pause.");
+		return;
+	}
+
+	if (command && isParam(param, "train", "Train"))
+	{
+		cmdTrain();
+		return;
+	}
+
+	if (command && isParam(param, "clearCurrentCommand", "Clear Current Command"))
+	{
+		var cname = commandNameOf(command);
+		if (cname != "")
+		{
+			setStatus("Clear sent for " + cname);
+			sendOsc("/ml/clear", cname);
+		}
+		else
+			setError("Set Command Name before Clear Current Command");
+		return;
+	}
+
+	if (command && isParam(param, "removeCommand", "Remove Command"))
+	{
+		removeCommandWindow(command);
+		return;
+	}
+
 	if (isParam(param, "running", "Running"))
 	{
 		if (param.get())
 		{
-			local.parameters.recording.set(false);
+			stopAnyRecording();
 			setStatus("Run start sent - speak a trained command");
 			sendOsc("/ml/record/stop");
 			sendOsc("/ml/run", 1);
@@ -257,34 +515,16 @@ function moduleParameterChanged(param)
 		return;
 	}
 
-	if (isParam(param, "train", "Train"))
-	{
-		cmdTrain();
-		return;
-	}
-
 	if (isParam(param, "pingHelper", "Ping Helper"))
 	{
 		cmdPing();
 		return;
 	}
 
-	if (isParam(param, "clearCurrentCommand", "Clear Current Command"))
-	{
-		var cname = local.parameters.commandName.get();
-		if (cname != "")
-		{
-			setStatus("Clear sent for " + cname);
-			sendOsc("/ml/clear", cname);
-		}
-		else
-			setError("Set Command Name before Clear Current Command");
-		return;
-	}
-
 	if (isParam(param, "clearAll", "Clear All"))
 	{
 		setStatus("Clear all sent");
+		clearAllCommandSamples();
 		sendOsc("/ml/clear_all");
 		return;
 	}
@@ -311,15 +551,6 @@ function moduleParameterChanged(param)
 	{
 		sendInputDevice();
 		return;
-	}
-
-	if (isParam(param, "commandName", "Command Name"))
-	{
-		var cmd = "" + local.parameters.commandName.get();
-		if (cmd == "")
-			setStatus("Set Command Name (for example Lights) before Recording.");
-		else
-			setStatus("Command Name is " + cmd + ". Turn Recording on, speak, then pause.");
 	}
 }
 
@@ -416,8 +647,7 @@ function oscEvent(address, args)
 	{
 		var cls = "" + args[0];
 		var count = args[1];
-		if (cls == local.parameters.commandName.get() || local.parameters.recording.get())
-			safeSet(local.values.sampleCount, count);
+		setCommandSamples(cls, count);
 		return;
 	}
 
@@ -452,7 +682,7 @@ function oscEvent(address, args)
 function maybeWarnSilentMic()
 {
 	var audio = "" + local.values.audioState.get();
-	var recording = local.parameters.recording.get();
+	var recording = anyRecording();
 	var running = local.parameters.running.get();
 	if ((recording || running) && (audio == "silent" || audio == "no-input"))
 		setStatus("Mic is " + audio + " - check device / macOS Microphone permission for Terminal or Python");
@@ -478,14 +708,14 @@ function cmdRefreshDevices()
 
 function cmdTrain()
 {
-	local.parameters.recording.set(false);
+	stopAnyRecording();
 	sendOsc("/ml/record/stop");
 	var classes = "" + local.values.classes.get();
 	var samples = local.values.sampleCount.get();
 	if (classes == "" && samples == 0)
-		setStatus("Train sent, but no samples yet. Set Command Name, turn Recording on, speak, then pause or stop Recording.");
+		setStatus("Train sent, but no samples yet. Open a command window, set Command Name, turn Recording on, speak, then pause or stop Recording.");
 	else if (classes.indexOf(",") < 0)
-		setStatus("Train sent. One Command Name has samples. Record a second Command Name, then Train.");
+		setStatus("Train sent. One Command Name has samples. Add or open a second command window, record it, then Train.");
 	else
 		setStatus("Train sent - helper needs samples for 2+ Command Names");
 	sendOsc("/ml/train");
