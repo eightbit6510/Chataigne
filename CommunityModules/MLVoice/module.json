@@ -3,13 +3,14 @@
   "type": "OSC",
   "path": "Custom",
 
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Supervised voice-command classifier via a Python helper sidecar (auto MFCC features). Train commands in-app, emit Predicted Class / Confidence / Triggers for Mappings.",
   "url": "https://github.com/eightbit6510/Chataigne/tree/master/CommunityModules/MLVoice",
   "downloadURL": "",
 
   "hasInput": true,
   "hasOutput": true,
+  "alwaysShowValues": true,
 
   "hideDefaultCommands": true,
 
@@ -92,7 +93,7 @@
     },
     "List Devices": {
       "type": "Trigger",
-      "description": "Ask helper to list input devices (see Status / log)."
+      "description": "Ask helper to list input devices."
     }
   },
 
@@ -125,8 +126,60 @@
     },
     "Status": {
       "type": "String",
-      "description": "Last status message from the helper.",
+      "description": "Human-readable last action / helper message.",
       "default": "Waiting for helper",
+      "readOnly": true
+    },
+    "Helper State": {
+      "type": "String",
+      "description": "idle, recording, or running.",
+      "default": "idle",
+      "readOnly": true
+    },
+    "Audio State": {
+      "type": "String",
+      "description": "Mic path: opening, open, silent, error, demo.",
+      "default": "unknown",
+      "readOnly": true
+    },
+    "Mic Device": {
+      "type": "String",
+      "description": "Input device currently opened by the helper.",
+      "default": "",
+      "readOnly": true
+    },
+    "Mic Level": {
+      "type": "Float",
+      "description": "Live RMS from the helper microphone (0-1).",
+      "default": 0,
+      "min": 0,
+      "max": 1,
+      "readOnly": true
+    },
+    "Mic Peak": {
+      "type": "Float",
+      "description": "Recent peak level from the helper microphone (0-1).",
+      "default": 0,
+      "min": 0,
+      "max": 1,
+      "readOnly": true
+    },
+    "Last OSC Sent": {
+      "type": "String",
+      "description": "Last OSC command this module sent to the helper.",
+      "default": "",
+      "readOnly": true
+    },
+    "Last OSC Received": {
+      "type": "String",
+      "description": "Last OSC message received from the helper.",
+      "default": "",
+      "readOnly": true
+    },
+    "Devices": {
+      "type": "String",
+      "description": "Input devices reported by List Devices.",
+      "default": "",
       "readOnly": true
     },
     "Predicted Class": {
@@ -167,7 +220,7 @@
     },
     "Last Error": {
       "type": "String",
-      "description": "Last error from the helper.",
+      "description": "Last error from the helper or module script.",
       "default": "",
       "readOnly": true
     }

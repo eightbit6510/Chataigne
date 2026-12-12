@@ -24,6 +24,10 @@ Protocol (Chataigne -> helper, default listen 11011):
 Protocol (helper -> Chataigne, default send 11012 @ 127.0.0.1):
   /ml/pong
   /ml/helper 1
+  /ml/heartbeat <state> <audioState> <device> <level> <peak>
+  /ml/level <rms> <peak>
+  /ml/audio <state> <device>
+  /ml/state <idle|recording|running>
   /ml/status <string>
   /ml/samples <className> <count>
   /ml/classes <csv>
@@ -38,7 +42,6 @@ from __future__ import annotations
 
 import argparse
 import json
-import os
 import pickle
 import sys
 import threading
@@ -63,6 +66,11 @@ except ImportError as exc:  # pragma: no cover
     sys.stderr.write("Missing dependency scikit-learn. Install helper/requirements.txt\n")
     raise SystemExit(1) from exc
 
+
+def log(msg: str) -> None:
+    print(msg, flush=True)
+
+
 def _load_sounddevice():
     """Lazy import so --self-test works without PortAudio installed."""
     try:
@@ -80,6 +88,9 @@ N_MELS = 26
 N_MFCC = 13
 FRAMES_PER_UTTERANCE_MIN = 8
 ENERGY_FLOOR = 1e-7
+MIN_ENERGY_GATE = 0.0025
+SILENT_PEAK = 0.0008
+HEARTBEAT_S = 0.25
 
 
 def hz_to_mel(hz: np.ndarray) -> np.ndarray:
@@ -117,7 +128,6 @@ def frame_mfcc(frame: np.ndarray, window: np.ndarray, fb: np.ndarray) -> np.ndar
     power = (np.abs(spec) ** 2) / max(1, len(x))
     mel = np.dot(fb, power)
     mel = np.log(np.maximum(mel, ENERGY_FLOOR))
-    # DCT-II
     n = mel.shape[0]
     mfcc = np.zeros(N_MFCC, dtype=np.float64)
     for k in range(N_MFCC):
@@ -137,7 +147,6 @@ def utterance_features(pcm: np.ndarray, sr: int = SAMPLE_RATE) -> np.ndarray:
             frame = np.pad(frame, (0, FRAME_SAMPLES - frame.size))
         feats.append(frame_mfcc(frame, window, fb))
     feats = np.asarray(feats, dtype=np.float64)
-    # mean + std pooling -> fixed vector
     return np.concatenate([feats.mean(axis=0), feats.std(axis=0)])
 
 
@@ -175,14 +184,25 @@ class VoiceHelper:
         self.last_trigger_class = ""
         self.last_trigger_time = 0.0
         self.refractory_s = 0.75
+        self.last_error = ""
 
         self._pcm_buf: Deque[float] = deque(maxlen=SAMPLE_RATE * 3)
         self._utt_buf: List[float] = []
         self._voiced = False
         self._silence_frames = 0
-        self._energy_gate = 0.01
+        self._energy_gate = MIN_ENERGY_GATE
+        self._noise_rms = 0.001
         self._stream = None
         self._stop_audio = threading.Event()
+        self._level = 0.0
+        self._peak = 0.0
+        self._frames_seen = 0
+        self._last_audio_time = 0.0
+        self._audio_state = "demo" if demo else "opening"
+        self._device_name = "demo" if demo else ""
+        self._silent_since = 0.0
+        self._last_silent_warn = 0.0
+        self._heartbeat_thread: Optional[threading.Thread] = None
 
         self._fb = mel_filterbank(FRAME_SAMPLES, SAMPLE_RATE, N_MELS)
         self._window = np.hanning(FRAME_SAMPLES)
@@ -195,11 +215,86 @@ class VoiceHelper:
             sys.stderr.write(f"OSC send failed {address}: {exc}\n")
 
     def status(self, msg: str) -> None:
+        log(f"status: {msg}")
         self.send("/ml/status", msg)
 
     def error(self, msg: str) -> None:
+        self.last_error = msg
+        log(f"error: {msg}")
         self.send("/ml/error", msg)
         self.status(f"Error: {msg}")
+
+    def helper_state_name(self) -> str:
+        if self.recording_class:
+            return "recording"
+        if self.running:
+            return "running"
+        return "idle"
+
+    def refresh_audio_state(self) -> str:
+        if self.demo:
+            self._audio_state = "demo"
+            return self._audio_state
+        if self._stream is None:
+            if self._audio_state not in ("error", "no-portaudio"):
+                self._audio_state = "closed"
+            return self._audio_state
+        now = time.time()
+        if self._frames_seen == 0:
+            self._audio_state = "opening"
+            return self._audio_state
+        if (now - self._last_audio_time) > 1.5:
+            self._audio_state = "no-input"
+            return self._audio_state
+        if self._peak < SILENT_PEAK:
+            if self._silent_since <= 0:
+                self._silent_since = now
+            if (now - self._silent_since) >= 1.5:
+                self._audio_state = "silent"
+                return self._audio_state
+        else:
+            self._silent_since = 0.0
+        self._audio_state = "open"
+        return self._audio_state
+
+    def send_heartbeat(self) -> None:
+        with self.lock:
+            state = self.helper_state_name()
+            audio = self.refresh_audio_state()
+            device = self._device_name
+            level = float(self._level)
+            peak = float(self._peak)
+        self.send("/ml/helper", 1)
+        self.send("/ml/state", state)
+        self.send("/ml/audio", audio, device)
+        self.send("/ml/level", level, peak)
+        self.send("/ml/heartbeat", state, audio, device, level, peak)
+        if audio in ("silent", "no-input"):
+            now = time.time()
+            if now - self._last_silent_warn > 4.0:
+                self._last_silent_warn = now
+                hint = (
+                    "Mic is silent. On Mac allow Microphone for Terminal/Python "
+                    "in System Settings > Privacy & Security, and pick the right device."
+                )
+                log(hint)
+                if self.recording_class or self.running:
+                    self.status(hint)
+
+    def start_heartbeat(self) -> None:
+        if self._heartbeat_thread is not None:
+            return
+
+        def loop() -> None:
+            while not self._stop_audio.is_set():
+                try:
+                    self.send_heartbeat()
+                except Exception as exc:  # pragma: no cover
+                    log(f"heartbeat failed: {exc}")
+                time.sleep(HEARTBEAT_S)
+
+        self._heartbeat_thread = threading.Thread(target=loop, name="mlvoice-heartbeat", daemon=True)
+        self._heartbeat_thread.start()
 
     def broadcast_state(self) -> None:
         with self.lock:
@@ -211,6 +306,8 @@ class VoiceHelper:
                 self.send("/ml/samples", name, len(self.examples[name]))
             if self.recording_class:
                 self.send("/ml/samples", self.recording_class, len(self.examples[self.recording_class]))
+            self.send("/ml/state", self.helper_state_name())
+            self.send("/ml/audio", self.refresh_audio_state(), self._device_name)
 
     # ----- training / predict -----
     def clear_class(self, name: str) -> None:
@@ -238,11 +335,16 @@ class VoiceHelper:
                 for f in feats:
                     X.append(f)
                     y.append(label)
-            if len(set(y)) < 2:
-                self.error("Need at least 2 classes with samples")
+            class_count = len(set(y))
+            sample_count = len(X)
+            if class_count < 2:
+                self.error(
+                    f"Need at least 2 classes with samples (have {class_count} class, {sample_count} samples). "
+                    "Record another Command Name first."
+                )
                 return
-            if len(X) < len(set(y)) * 2:
-                self.error("Need more samples (aim for 4+ per class)")
+            if sample_count < class_count * 2:
+                self.error(f"Need more samples (have {sample_count}, aim for 4+ per class)")
                 return
             clf = Pipeline(
                 [
@@ -254,7 +356,7 @@ class VoiceHelper:
             self.model = clf
             self.trained = True
         self.broadcast_state()
-        self.status("Trained")
+        self.status(f"Trained on {sample_count} samples / {class_count} classes")
 
     def predict_features(self, feat: np.ndarray) -> Tuple[str, float]:
         with self.lock:
@@ -276,6 +378,7 @@ class VoiceHelper:
 
     def handle_utterance(self, pcm: np.ndarray) -> None:
         if pcm.size < FRAME_SAMPLES * FRAMES_PER_UTTERANCE_MIN // 4:
+            self.status(f"Utterance too short ({pcm.size} samples) — speak a bit longer")
             return
         feat = utterance_features(pcm)
         with self.lock:
@@ -296,10 +399,16 @@ class VoiceHelper:
         if not running:
             return
         if mode == "ptt" and not ptt:
+            self.status("Heard speech but Push To Talk is off")
+            return
+
+        if not self.trained or self.model is None:
+            self.error("Heard speech but model is not trained yet")
             return
 
         label, conf = self.predict_features(feat)
         if not label:
+            self.status("Heard speech but prediction was empty")
             return
         self.send("/ml/predict", label, float(conf))
         self.last_class = label
@@ -310,6 +419,8 @@ class VoiceHelper:
             self.last_trigger_time = now
             self.send("/ml/trigger", label, float(conf))
             self.status(f"Trigger {label} ({conf:.2f})")
+        else:
+            self.status(f"Heard {label} ({conf:.2f}) below threshold {thr:.2f}")
 
     # ----- persistence -----
     def default_model_path(self) -> Path:
@@ -348,30 +459,55 @@ class VoiceHelper:
         self.status(f"Loaded {target}")
 
     # ----- audio -----
+    def _device_label(self, sd) -> str:  # noqa: ANN001
+        try:
+            info = sd.query_devices(self.device, "input")
+            idx = info.get("index", self.device if self.device is not None else "default")
+            return f"{idx}:{info.get('name', 'input')}"
+        except Exception:
+            if self.device is None:
+                return "default"
+            return str(self.device)
+
     def list_devices(self) -> str:
+        if self.demo:
+            csv = "demo"
+            self.send("/ml/devices", csv)
+            self.status("Devices: demo (no mic in --demo mode)")
+            return csv
         sd = _load_sounddevice()
         if sd is None:
             self.send("/ml/devices", "sounddevice-unavailable")
+            self.error("sounddevice/PortAudio not available — cannot list devices")
             return "sounddevice-unavailable"
         lines = []
         for i, d in enumerate(sd.query_devices()):
             if int(d.get("max_input_channels", 0)) > 0:
                 lines.append(f"{i}:{d.get('name', 'device')}")
-        csv = "|".join(lines)
+        csv = "|".join(lines) if lines else "no-input-devices"
         self.send("/ml/devices", csv)
+        self.status(f"Devices: {csv}")
+        log(f"devices: {csv}")
         return csv
 
     def _audio_callback(self, indata, frames, time_info, status) -> None:  # noqa: ANN001
         if status:
-            pass
+            log(f"audio callback status: {status}")
         mono = indata[:, 0].astype(np.float64, copy=False)
         self._process_pcm(mono)
 
     def _process_pcm(self, mono: np.ndarray) -> None:
+        if mono.size:
+            rms = float(np.sqrt(np.mean(mono * mono) + ENERGY_FLOOR))
+            peak = float(np.max(np.abs(mono)))
+            self._level = rms
+            self._peak = max(peak, self._peak * 0.85)
+            self._frames_seen += int(mono.size)
+            self._last_audio_time = time.time()
+
         for s in mono:
             self._pcm_buf.append(float(s))
 
-        # Frame-wise energy for gating / recording capture
         idx = 0
         while idx + FRAME_SAMPLES <= mono.size:
             frame = mono[idx : idx + FRAME_SAMPLES]
@@ -382,25 +518,29 @@ class VoiceHelper:
                 running = self.running
                 mode = self.listen_mode
                 ptt = self.ptt
+                gate = self._energy_gate
 
             active = recording or (running and (mode == "energy" or (mode == "ptt" and ptt)))
             if not active:
                 self._utt_buf.clear()
                 self._voiced = False
                 self._silence_frames = 0
+                # Track noise floor while idle so quiet mics still gate later.
+                self._noise_rms = 0.95 * self._noise_rms + 0.05 * energy
+                self._energy_gate = max(MIN_ENERGY_GATE, min(0.02, self._noise_rms * 3.5))
                 continue
 
-            if energy >= self._energy_gate:
+            if energy >= gate:
                 if not self._voiced:
                     self._voiced = True
                     self._utt_buf = list(frame)
+                    log(f"speech start energy={energy:.4f} gate={gate:.4f}")
                 else:
                     self._utt_buf.extend(frame.tolist())
                 self._silence_frames = 0
             elif self._voiced:
                 self._silence_frames += 1
                 self._utt_buf.extend(frame.tolist())
-                # ~150ms silence ends utterance
                 if self._silence_frames >= max(1, int(0.15 * SAMPLE_RATE / HOP_SAMPLES)):
                     utt = np.asarray(self._utt_buf, dtype=np.float64)
                     self._utt_buf = []
@@ -408,7 +548,6 @@ class VoiceHelper:
                     self._silence_frames = 0
                     self.handle_utterance(utt)
 
-            # safety cap ~3s
             if len(self._utt_buf) > SAMPLE_RATE * 3:
                 utt = np.asarray(self._utt_buf, dtype=np.float64)
                 self._utt_buf = []
@@ -416,15 +555,25 @@ class VoiceHelper:
                 self._silence_frames = 0
                 self.handle_utterance(utt)
 
+    def ensure_audio(self) -> None:
+        if self.demo:
+            return
+        if self._stream is None:
+            self.start_audio()
+
     def start_audio(self) -> None:
         if self.demo:
+            self._audio_state = "demo"
+            self._device_name = "demo"
             self.status("Demo mode (no mic)")
             return
         sd = _load_sounddevice()
         if sd is None:
+            self._audio_state = "no-portaudio"
             self.error("sounddevice/PortAudio not available")
             return
         try:
+            self._device_name = self._device_label(sd)
             self._stream = sd.InputStream(
                 samplerate=SAMPLE_RATE,
                 channels=1,
@@ -434,8 +583,12 @@ class VoiceHelper:
                 callback=self._audio_callback,
             )
             self._stream.start()
-            self.status(f"Mic open (device={self.device})")
+            self._audio_state = "opening"
+            self.status(f"Mic open ({self._device_name})")
+            log(f"mic open device={self._device_name} sr={SAMPLE_RATE}")
         except Exception as exc:
+            self._stream = None
+            self._audio_state = "error"
             self.error(f"Mic open failed: {exc}")
 
     def stop_audio(self) -> None:
@@ -447,28 +600,39 @@ class VoiceHelper:
             except Exception:
                 pass
             self._stream = None
+            self._audio_state = "closed"
 
     # ----- OSC handlers -----
     def on_ping(self, _addr, *_args) -> None:
+        log("OSC /ml/ping")
+        self.ensure_audio()
         self.send("/ml/pong")
         self.send("/ml/helper", 1)
         self.broadcast_state()
+        self.send_heartbeat()
 
     def on_record_start(self, _addr, *args) -> None:
         name = str(args[0]).strip() if args else ""
+        log(f"OSC /ml/record/start {name!r}")
         if not name:
             self.error("Empty class name")
             return
+        self.ensure_audio()
         with self.lock:
             self.recording_class = name
             self.running = False
-        self.status(f"Recording {name}")
+        self.send("/ml/state", "recording")
+        audio = self.refresh_audio_state()
+        if audio in ("silent", "no-input", "error", "no-portaudio", "closed"):
+            self.status(f"Recording {name} — mic {audio}. Speak after the meter moves.")
+        else:
+            self.status(f"Recording {name} — speak, then pause")
 
     def on_record_stop(self, _addr, *_args) -> None:
+        log("OSC /ml/record/stop")
         with self.lock:
             name = self.recording_class
             self.recording_class = None
-        # flush pending utterance
         if self._utt_buf:
             utt = np.asarray(self._utt_buf, dtype=np.float64)
             self._utt_buf = []
@@ -479,22 +643,44 @@ class VoiceHelper:
                 self.handle_utterance(utt)
                 with self.lock:
                     self.recording_class = None
-        self.status("Record stopped")
+        elif name:
+            count = len(self.examples.get(name, []))
+            if count == 0:
+                self.status(
+                    f"Record stopped for {name} with 0 samples. "
+                    "If Mic Level stayed near 0, the helper heard silence."
+                )
+            else:
+                self.status(f"Record stopped — {name} has {count} samples")
+        else:
+            self.status("Record stopped")
+        self.send("/ml/state", self.helper_state_name())
         self.broadcast_state()
 
     def on_train(self, _addr, *_args) -> None:
+        log("OSC /ml/train")
         self.train()
 
     def on_run(self, _addr, *args) -> None:
         val = int(args[0]) if args else 0
+        log(f"OSC /ml/run {val}")
+        self.ensure_audio()
         with self.lock:
             self.running = bool(val)
             if self.running:
                 self.recording_class = None
-        self.status("Running" if val else "Stopped")
+        if val and not self.trained:
+            self.error("Run requested but model is not trained")
+        elif val:
+            audio = self.refresh_audio_state()
+            self.status(f"Running — mic {audio}. Speak a trained command.")
+        else:
+            self.status("Stopped")
+        self.send("/ml/state", self.helper_state_name())
 
     def on_ptt(self, _addr, *args) -> None:
         val = int(args[0]) if args else 0
+        log(f"OSC /ml/ptt {val}")
         with self.lock:
             self.ptt = bool(val)
         self.status("PTT on" if val else "PTT off")
@@ -504,10 +690,11 @@ class VoiceHelper:
             return
         with self.lock:
             self.threshold = float(args[0])
-        self.status(f"Threshold {self.threshold:.2f}")
+        log(f"OSC /ml/threshold {self.threshold:.2f}")
 
     def on_listen_mode(self, _addr, *args) -> None:
         mode = str(args[0]).strip().lower() if args else "energy"
+        log(f"OSC /ml/listen_mode {mode}")
         if mode not in ("energy", "ptt"):
             self.error("listen_mode must be energy|ptt")
             return
@@ -517,29 +704,36 @@ class VoiceHelper:
 
     def on_clear(self, _addr, *args) -> None:
         name = str(args[0]).strip() if args else ""
+        log(f"OSC /ml/clear {name}")
         if name:
             self.clear_class(name)
 
     def on_clear_all(self, _addr, *_args) -> None:
+        log("OSC /ml/clear_all")
         self.clear_all()
 
     def on_save(self, _addr, *args) -> None:
         path = str(args[0]) if args else None
+        log("OSC /ml/save")
         self.save(path)
 
     def on_load(self, _addr, *args) -> None:
         path = str(args[0]) if args else None
+        log("OSC /ml/load")
         self.load(path)
 
     def on_device(self, _addr, *args) -> None:
         if not args:
             return
         idx = int(args[0])
+        log(f"OSC /ml/device {idx}")
         self.device = None if idx < 0 else idx
         self.stop_audio()
+        self._stop_audio.clear()
         self.start_audio()
 
     def on_list_devices(self, _addr, *_args) -> None:
+        log("OSC /ml/list_devices")
         self.list_devices()
 
     def inject_demo_utterance(self, label: str, seed: int = 0) -> None:
@@ -607,7 +801,6 @@ def main(argv: Optional[List[str]] = None) -> int:
         helper.inject_demo_utterance("Stop", 2)
         helper.inject_demo_utterance("Stop", 3)
         helper.train()
-        # reuse one synthetic Go as "live" predict
         helper.running = True
         helper.listen_mode = "energy"
         helper.threshold = 0.2
@@ -619,12 +812,18 @@ def main(argv: Optional[List[str]] = None) -> int:
         return 0 if helper.trained and helper.last_class else 1
 
     disp = build_dispatcher(helper)
-    server = osc_server.ThreadingOSCUDPServer(("0.0.0.0", args.listen_port), disp)
+    try:
+        server = osc_server.ThreadingOSCUDPServer(("0.0.0.0", args.listen_port), disp)
+    except OSError as exc:
+        sys.stderr.write(f"Could not bind OSC port {args.listen_port}: {exc}\n")
+        return 1
     helper.start_audio()
+    helper.start_heartbeat()
     helper.send("/ml/helper", 1)
     helper.status("Ready")
     helper.broadcast_state()
-    print(f"MLVoice helper listening OSC :{args.listen_port} -> {args.send_host}:{args.send_port}", flush=True)
+    log(f"MLVoice helper listening OSC :{args.listen_port} -> {args.send_host}:{args.send_port}")
+    log("Press Record/Train/Run in Chataigne; this window prints every OSC command and mic events.")
     try:
         server.serve_forever()
     except KeyboardInterrupt:

@@ -15,11 +15,14 @@ This is a **community module** plus a **Python helper sidecar** (owns the mic, M
 ```bash
 cd helper
 python3 -m pip install -r requirements.txt
-# Linux also needs PortAudio, e.g.: sudo apt install portaudio19-dev
+# macOS: brew install portaudio   (if sounddevice cannot find PortAudio)
+# Linux: sudo apt install portaudio19-dev
 python3 ml_voice_helper.py
 ```
 
 Default OSC: Chataigne **sends** to `127.0.0.1:11011`, **receives** on `11012` (already set in `module.json` defaults).
+
+On **macOS**, allow Microphone for the app that runs Python (Terminal, iTerm, Cursor, …) in **System Settings → Privacy & Security → Microphone**. If permission is denied, the helper can open a stream that only delivers silence.
 
 ### Headless check (no mic)
 
@@ -27,14 +30,52 @@ Default OSC: Chataigne **sends** to `127.0.0.1:11011`, **receives** on `11012` (
 python3 ml_voice_helper.py --self-test
 ```
 
+## What you should see
+
+The helper terminal prints every OSC command (`/ml/record/start`, `/ml/train`, …) and speech-start events.
+
+In the module **Values**:
+
+| Value | Meaning |
+|---|---|
+| Helper Online | Helper is answering OSC |
+| Status | Last action / helper message |
+| Helper State | `idle` / `recording` / `running` |
+| Audio State | `open`, `silent`, `no-input`, `error`, `demo` |
+| Mic Device | Device the helper opened |
+| Mic Level / Mic Peak | Live input meter — should move when you speak |
+| Last OSC Sent / Received | Last command out / message in |
+| Last Error | Last helper or script error |
+| Sample Count | Samples stored for the current Command Name |
+
 ## Usage
 
-1. Start `ml_voice_helper.py`, then in the module press **Ping Helper** (`Helper Online` should go true).
-2. Set **Command Name** (e.g. `Lights`), enable **Recording**, say the word several times, disable Recording.
+1. Start `ml_voice_helper.py`. `Helper Online` should stay true and `Mic Level` should move when you talk.
+2. Set **Command Name** (e.g. `Lights`), enable **Recording**. Status should say recording started. Speak, then pause. `Sample Count` should increase.
 3. Repeat for at least one more command (`Go`, `Stop`, …).
-4. Press **Train**.
+4. Press **Train**. Status becomes `Trained …` or an error such as “Need at least 2 classes”.
 5. Enable **Running**. Speak a command → `Predicted Class`, `Confidence`, and **Class Entered** update.
 6. Map in Chataigne as usual (e.g. Condition on `Predicted Class` / `Confidence` → MIDI).
+
+If Record / Train / Run seem to do nothing:
+
+- Watch **Status**, **Last OSC Sent**, **Last OSC Received**, **Last Error**.
+- If Last OSC Sent updates but the helper terminal does **not** print `OSC /ml/record/start` (or `/ml/train`, `/ml/run`), Chataigne is not reaching the helper (wrong OSC output port, or helper bound to another port).
+- If Last OSC Sent updates but Last OSC Received stays on old `/ml/helper` / heartbeat only, helper is online one-way; look at the helper window for the command and any error.
+- If Mic Level stays ~0, the helper is not hearing the mic (`Audio State` = `silent` / `error` / `no-input`).
+- Press **List Devices**; the list is copied into **Devices** and Status.
+
+### Refresh an existing install
+
+Overwrite these files in `~/Documents/Chataigne/modules/MLVoice` (keep your venv if it lives next to `helper/`):
+
+- `module.json`
+- `moduleScript.js`
+- `README.md`
+- `helper/ml_voice_helper.py`
+- `helper/requirements.txt`
+
+Then restart `ml_voice_helper.py` and in Chataigne use **Modules → Reload custom modules**. Remove and re-add **ML Voice** if the new Values (Mic Level, Last OSC Sent, …) do not appear.
 
 **Listen Mode**
 - **Energy Gate** — classify when speech energy rises (default).
