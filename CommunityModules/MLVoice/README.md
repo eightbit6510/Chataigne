@@ -74,7 +74,7 @@ Overwrite these files in `~/Documents/Chataigne/modules/MLVoice` (keep your venv
 - `helper/ml_voice_helper.py`
 - `helper/requirements.txt`
 
-Then restart `ml_voice_helper.py` and in Chataigne use **Modules → Reload custom modules**. Phrase recognition and Run are in the helper: restart it after copying. If Running is already on, the module sends Run again when the helper reports idle. Re-add **ML Voice** only if Input Device is still the old text field from before 0.1.10.
+Then restart `ml_voice_helper.py` and in Chataigne use **Modules → Reload custom modules**. Mic reopen, phrase recognition, and Run are in the helper: restart it after copying. If Running is already on, the module sends Run again when the helper reports idle. A second Input Device `default` message does not reopen a mic that is already open. Re-add **ML Voice** only if Input Device is still the old text field from before 0.1.10.
 
 Retest: Record two commands, Train, enable Running, speak a command, then pause about one second. `Confidence` should leave 0 and Trigger should fire. A quiet pause after the meter has moved is not a missing Microphone permission.
 

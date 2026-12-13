@@ -3,7 +3,7 @@
   "type": "OSC",
   "path": "Custom",
 
-  "version": "0.1.12",
+  "version": "0.1.13",
   "description": "Supervised voice-command classifier via a Python helper sidecar. Values are detection outputs for Mappings and State Machine. Mic, OSC, and helper diagnostics stay in Parameters.",
   "url": "https://github.com/eightbit6510/Chataigne/tree/master/CommunityModules/MLVoice",
   "downloadURL": "",

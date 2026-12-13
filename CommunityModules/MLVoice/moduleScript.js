@@ -17,6 +17,8 @@ var waitingForReply = false;
 var commandOutputs = {};
 var warnedMissingAddTrigger = false;
 var updatingInputDevices = false;
+var lastSentInputSpec = "";
+var deviceSendQuietUntil = 0;
 
 function nowMs()
 {
@@ -268,6 +270,8 @@ function selectedInputSpec()
 function sendInputDevice()
 {
 	var spec = selectedInputSpec();
+	if (spec == lastSentInputSpec) return;
+	lastSentInputSpec = spec;
 	setStatus("Input Device " + spec + " sent - watch Mic Device and Mic Level");
 	sendOsc("/ml/device", spec);
 }
@@ -399,6 +403,7 @@ function applyInputDeviceList(csv)
 			deviceParam.set("default");
 	}
 	updatingInputDevices = false;
+	deviceSendQuietUntil = nowMs() + 400;
 	sendInputDevice();
 }
 
@@ -541,6 +546,7 @@ function moduleParameterChanged(param)
 	if (isParam(param, "inputDevice", "Input Device"))
 	{
 		if (updatingInputDevices) return;
+		if (deviceSendQuietUntil > 0 && nowMs() < deviceSendQuietUntil) return;
 		sendInputDevice();
 		return;
 	}

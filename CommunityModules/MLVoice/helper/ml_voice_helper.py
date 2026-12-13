@@ -167,6 +167,7 @@ def trim_utterance(pcm: np.ndarray, gate: float) -> np.ndarray:
 
 
 def utterance_features(pcm: np.ndarray, sr: int = SAMPLE_RATE) -> np.ndarray:
+    pcm = np.array(pcm, dtype=np.float64, copy=True, order="C")
     if pcm.size < FRAME_SAMPLES:
         pcm = np.pad(pcm, (0, FRAME_SAMPLES - pcm.size))
     window = np.hanning(FRAME_SAMPLES)
@@ -229,6 +230,9 @@ class VoiceHelper:
         self._energy_gate = MIN_ENERGY_GATE
         self._noise_rms = 0.001
         self._stream = None
+        self._audio_lock = threading.RLock()
+        self._opened_device: Optional[int] = None
+        self._opened_spec = ""
         self._stop_audio = threading.Event()
         self._stop_heartbeat = threading.Event()
         self._level = 0.0
@@ -434,7 +438,7 @@ class VoiceHelper:
             return str(label), conf
 
     def handle_utterance(self, pcm: np.ndarray) -> None:
-        pcm = trim_utterance(np.asarray(pcm, dtype=np.float64), self._energy_gate)
+        pcm = trim_utterance(np.array(pcm, dtype=np.float64, copy=True, order="C"), self._energy_gate)
         if pcm.size < FRAME_SAMPLES * FRAMES_PER_UTTERANCE_MIN // 4:
             self.status(f"Utterance too short ({pcm.size} samples) — speak a bit longer")
             return
@@ -579,10 +583,14 @@ class VoiceHelper:
         return csv
 
     def _audio_callback(self, indata, frames, time_info, status) -> None:  # noqa: ANN001
-        if status:
-            log(f"audio callback status: {status}")
-        mono = indata[:, 0].astype(np.float64, copy=False)
-        self._process_pcm(mono)
+        # An exception here stops the PortAudio stream and, on macOS, can abort the process.
+        try:
+            if status:
+                log(f"audio callback status: {status}")
+            mono = np.array(indata[:, 0], dtype=np.float64, copy=True)
+            self._process_pcm(mono)
+        except Exception as exc:
+            log(f"audio callback failed: {exc}")
 
     def _process_pcm(self, mono: np.ndarray) -> None:
         if mono.size:
@@ -731,19 +739,34 @@ class VoiceHelper:
             )
             return
         log(f"commit record take reason={reason} samples={pcm.size} peak={peak:.4f} rms={rms:.4f}")
-        self.handle_utterance(pcm)
+        try:
+            self.handle_utterance(np.array(pcm, dtype=np.float64, copy=True, order="C"))
+        except Exception as exc:
+            self.error(f"Record commit failed: {exc}")
+
+    def _stream_active(self) -> bool:
+        stream = self._stream
+        if stream is None:
+            return False
+        try:
+            return bool(getattr(stream, "active", True))
+        except Exception:
+            return False
 
     def ensure_audio(self) -> None:
         if self.demo:
             return
-        if self._stream is None:
-            self.start_audio()
+        with self._audio_lock:
+            if not self._stream_active():
+                self.start_audio()
 
     def start_audio(self) -> None:
         if self.demo:
             self._audio_state = "demo"
             self._device_name = "demo"
             self.status("Demo mode (no mic)")
+            return
+        if self._stream_active():
             return
         sd = _load_sounddevice()
         if sd is None:
@@ -761,6 +784,7 @@ class VoiceHelper:
                 callback=self._audio_callback,
             )
             self._stream.start()
+            self._opened_device = self.device
             self._audio_state = "opening"
             self._heard_signal = False
             self._recent_peak = 0.0
@@ -769,24 +793,32 @@ class VoiceHelper:
             self.status(f"Mic open ({self._device_name})")
             log(f"mic open device={self._device_name} sr={SAMPLE_RATE}")
         except Exception as exc:
-            self._stream = None
+            self.stop_audio()
             self._audio_state = "error"
             self.error(f"Mic open failed: {exc}")
 
     def stop_audio(self) -> None:
-        if self._stream is not None:
+        stream = self._stream
+        self._stream = None
+        self._opened_device = None
+        if stream is not None:
             try:
-                self._stream.stop()
-                self._stream.close()
-            except Exception:
-                pass
-            self._stream = None
-            self._audio_state = "closed"
+                stream.stop()
+            except Exception as exc:
+                log(f"mic stop failed: {exc}")
+            try:
+                stream.close()
+            except Exception as exc:
+                log(f"mic close failed: {exc}")
+            # CoreAudio on Mac needs the previous AUHAL client released before the same mic is opened again.
+            time.sleep(0.08)
+        self._audio_state = "closed"
 
     def shutdown(self) -> None:
         self._stop_heartbeat.set()
         self._stop_audio.set()
-        self.stop_audio()
+        with self._audio_lock:
+            self.stop_audio()
 
     # ----- OSC handlers -----
     def on_ping(self, _addr, *_args) -> None:
@@ -826,13 +858,15 @@ class VoiceHelper:
         with self.lock:
             name = self.recording_class
             leftover = len(self._record_pcm)
+            pcm = np.array(self._record_pcm, dtype=np.float64, copy=True) if leftover else np.zeros(0)
+            voiced = self._record_voiced
         if name and leftover:
-            pcm = np.asarray(self._record_pcm, dtype=np.float64)
             peak = float(np.max(np.abs(pcm))) if pcm.size else 0.0
-            if peak >= SILENT_PEAK or self._record_voiced:
+            if peak >= SILENT_PEAK or voiced:
                 self._commit_record_take("stop")
             else:
-                self._record_pcm = []
+                with self.lock:
+                    self._record_pcm = []
         with self.lock:
             self.recording_class = None
             self._record_pcm = []
@@ -937,12 +971,21 @@ class VoiceHelper:
             self.status(f"Demo mode - Input Device {spec} ignored (no mic)")
             return
         try:
-            self.device = self.resolve_device(spec)
+            resolved = self.resolve_device(spec)
         except Exception as exc:
             self.error(str(exc))
             return
-        self.stop_audio()
-        self.start_audio()
+        with self._audio_lock:
+            same = self._stream_active() and self._opened_device == resolved and self.device == resolved
+            if same:
+                audio = self.refresh_audio_state()
+                label = self._device_name or ("default" if self.device is None else str(self.device))
+                self.status(f"Input Device {spec} already open as {label} ({audio}).")
+                self.send("/ml/audio", audio, self._device_name)
+                return
+            self.device = resolved
+            self.stop_audio()
+            self.start_audio()
         audio = self.refresh_audio_state()
         label = self._device_name or ("default" if self.device is None else str(self.device))
         self.status(f"Input Device {spec} -> {label} ({audio}). Watch Mic Level, then Record.")
@@ -981,6 +1024,42 @@ def _tone(seconds: float, freq: float) -> np.ndarray:
 
 def _silence(seconds: float) -> np.ndarray:
     return np.zeros(int(SAMPLE_RATE * seconds), dtype=np.float64)
+
+
+def reopen_self_test(helper: VoiceHelper) -> bool:
+    """A second default-device request must leave the open stream alone."""
+    class FakeStream:
+        active = True
+
+        def stop(self) -> None:
+            self.active = False
+
+        def close(self) -> None:
+            return
+
+    helper.demo = False
+    helper._stream = FakeStream()
+    helper.device = None
+    helper._opened_device = None
+    helper._device_name = "5:MacBook Pro Microphone"
+    helper._audio_state = "open"
+    starts = {"n": 0}
+    original = helper.start_audio
+
+    def counted() -> None:
+        starts["n"] += 1
+
+    helper.start_audio = counted  # type: ignore[method-assign]
+    helper.on_device("/ml/device", "default")
+    helper.on_device("/ml/device", "default")
+    helper.start_audio = original  # type: ignore[method-assign]
+    still_open = helper._stream is not None and bool(getattr(helper._stream, "active", False))
+    helper._stream = None
+    helper.demo = True
+    if starts["n"] != 0 or not still_open:
+        print(json.dumps({"reopen_starts": starts["n"], "still_open": still_open}))
+        return False
+    return True
 
 
 def phrase_self_test(helper: VoiceHelper) -> bool:
@@ -1129,6 +1208,8 @@ def main(argv: Optional[List[str]] = None) -> int:
     )
 
     if args.self_test:
+        if not reopen_self_test(helper):
+            return 1
         if not phrase_self_test(helper):
             return 1
         helper.inject_demo_utterance("Lights", 1)
@@ -1157,7 +1238,8 @@ def main(argv: Optional[List[str]] = None) -> int:
     except OSError as exc:
         sys.stderr.write(f"Could not bind OSC port {args.listen_port}: {exc}\n")
         return 1
-    helper.start_audio()
+    with helper._audio_lock:
+        helper.start_audio()
     helper.start_heartbeat()
     helper.send("/ml/helper", 1)
     helper.status("Ready")
