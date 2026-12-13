@@ -233,6 +233,11 @@ class VoiceHelper:
         self._stop_heartbeat = threading.Event()
         self._level = 0.0
         self._peak = 0.0
+        self._recent_peak = 0.0
+        self._recent_rms = 0.0
+        self._heard_signal = False
+        self._utt_energy = 0.0
+        self._utt_peak = 0.0
         self._frames_seen = 0
         self._last_audio_time = 0.0
         self._audio_state = "demo" if demo else "opening"
@@ -283,7 +288,9 @@ class VoiceHelper:
         if (now - self._last_audio_time) > 1.5:
             self._audio_state = "no-input"
             return self._audio_state
-        if self._peak < SILENT_PEAK:
+        # Use the latest callback, not the decaying meter peak. A pause after
+        # speech drops the meter, and that pause is not a dead microphone.
+        if self._recent_peak < SILENT_PEAK and self._recent_rms < SILENT_PEAK:
             if self._silent_since <= 0:
                 self._silent_since = now
             if (now - self._silent_since) >= 1.5:
@@ -310,10 +317,16 @@ class VoiceHelper:
             now = time.time()
             if now - self._last_silent_warn > 4.0:
                 self._last_silent_warn = now
-                hint = (
-                    "Mic is silent. On Mac allow Microphone for Terminal/Python "
-                    "in System Settings > Privacy & Security, and pick the right device."
-                )
+                if self._heard_signal:
+                    hint = (
+                        "Mic is quiet right now. The meter moved earlier, so the input is open. "
+                        "Speak a command and pause."
+                    )
+                else:
+                    hint = (
+                        "Mic is silent. On Mac allow Microphone for Terminal/Python "
+                        "in System Settings > Privacy & Security, and pick the right device."
+                    )
                 log(hint)
                 if self.recording_class or self.running:
                     self.status(hint)
@@ -577,6 +590,10 @@ class VoiceHelper:
             peak = float(np.max(np.abs(mono)))
             self._level = rms
             self._peak = max(peak, self._peak * 0.85)
+            self._recent_peak = peak
+            self._recent_rms = rms
+            if peak >= SILENT_PEAK or rms >= SILENT_PEAK:
+                self._heard_signal = True
             self._frames_seen += int(mono.size)
             self._last_audio_time = time.time()
 
@@ -626,17 +643,33 @@ class VoiceHelper:
                 self._utt_buf.clear()
                 self._voiced = False
                 self._silence_frames = 0
+                self._utt_energy = 0.0
+                self._utt_peak = 0.0
                 self._noise_rms = 0.95 * self._noise_rms + 0.05 * energy
                 self._energy_gate = max(MIN_ENERGY_GATE, min(0.02, self._noise_rms * 3.5))
                 continue
 
-            if energy >= gate:
+            # Record already accepts this quieter speech. Run used a higher RMS
+            # gate only, so a moving meter could store samples and still never classify.
+            frame_peak = float(np.max(np.abs(frame)))
+            run_gate = min(gate, max(MIN_ENERGY_GATE * 0.4, self._noise_rms * 1.8))
+            speech = energy >= run_gate or frame_peak >= max(SILENT_PEAK * 4.0, run_gate)
+            if self._voiced and speech:
+                # Room noise can sit above the floor. End the phrase when the frame
+                # falls well below this utterance, even if it is still above the floor.
+                if energy < max(run_gate, self._utt_energy * 0.35) and frame_peak < max(SILENT_PEAK * 4.0, self._utt_peak * 0.35):
+                    speech = False
+            if speech:
                 if not self._voiced:
                     self._voiced = True
                     self._utt_buf = list(frame)
-                    log(f"speech start energy={energy:.4f} gate={gate:.4f}")
+                    self._utt_energy = energy
+                    self._utt_peak = frame_peak
+                    log(f"speech start energy={energy:.4f} peak={frame_peak:.4f} gate={run_gate:.4f}")
                 else:
                     self._utt_buf.extend(frame.tolist())
+                    self._utt_energy = max(self._utt_energy, energy)
+                    self._utt_peak = max(self._utt_peak, frame_peak)
                 self._silence_frames = 0
             elif self._voiced:
                 self._silence_frames += 1
@@ -646,6 +679,8 @@ class VoiceHelper:
                     self._utt_buf = []
                     self._voiced = False
                     self._silence_frames = 0
+                    self._utt_energy = 0.0
+                    self._utt_peak = 0.0
                     self.handle_utterance(utt)
 
             if len(self._utt_buf) > int(SAMPLE_RATE * MAX_TAKE_S):
@@ -653,6 +688,8 @@ class VoiceHelper:
                 self._utt_buf = []
                 self._voiced = False
                 self._silence_frames = 0
+                self._utt_energy = 0.0
+                self._utt_peak = 0.0
                 self.handle_utterance(utt)
 
     def _maybe_record_progress(self) -> None:
@@ -725,6 +762,10 @@ class VoiceHelper:
             )
             self._stream.start()
             self._audio_state = "opening"
+            self._heard_signal = False
+            self._recent_peak = 0.0
+            self._recent_rms = 0.0
+            self._silent_since = 0.0
             self.status(f"Mic open ({self._device_name})")
             log(f"mic open device={self._device_name} sr={SAMPLE_RATE}")
         except Exception as exc:
@@ -829,6 +870,11 @@ class VoiceHelper:
         self.ensure_audio()
         with self.lock:
             self.running = bool(val)
+            self._utt_buf = []
+            self._voiced = False
+            self._silence_frames = 0
+            self._utt_energy = 0.0
+            self._utt_peak = 0.0
             if self.running:
                 self.recording_class = None
         if val and not self.trained:
@@ -998,6 +1044,46 @@ def phrase_self_test(helper: VoiceHelper) -> bool:
     _feed_pcm(helper, _silence(1.05))
     if helper.last_class != "licht aan":
         print(json.dumps({"phrase_late_class": helper.last_class}))
+        return False
+
+    # Speech that Record stores must also start Run. This level is below the old Run RMS gate.
+    quiet = np.concatenate([_silence(0.12), 0.0034 * np.sin(2 * np.pi * 500 * np.arange(int(SAMPLE_RATE * 0.45)) / SAMPLE_RATE), _silence(1.05)])
+    with helper.lock:
+        helper.examples.clear()
+        helper.model = None
+        helper.trained = False
+        helper.recording_class = "licht aan"
+        helper.running = False
+        helper._record_pcm = []
+        helper._record_voiced = False
+        helper._silence_frames = 0
+        helper._analysis.clear()
+    _feed_pcm(helper, quiet)
+    _feed_pcm(helper, quiet)
+    with helper.lock:
+        helper.recording_class = "licht uit"
+        helper._record_pcm = []
+        helper._record_voiced = False
+        helper._silence_frames = 0
+        helper._analysis.clear()
+    other = np.concatenate([_silence(0.12), 0.0034 * np.sin(2 * np.pi * 180 * np.arange(int(SAMPLE_RATE * 0.45)) / SAMPLE_RATE), _silence(1.05)])
+    _feed_pcm(helper, other)
+    _feed_pcm(helper, other)
+    helper.train()
+    with helper.lock:
+        helper.recording_class = None
+        helper.running = True
+        helper.listen_mode = "energy"
+        helper.threshold = 0.2
+        helper.last_class = ""
+        helper.last_conf = 0.0
+        helper._utt_buf = []
+        helper._voiced = False
+        helper._silence_frames = 0
+        helper._analysis.clear()
+    _feed_pcm(helper, quiet)
+    if not helper.last_class or helper.last_conf <= 0:
+        print(json.dumps({"quiet_run_class": helper.last_class, "quiet_run_conf": helper.last_conf}))
         return False
     return True
 

@@ -605,6 +605,7 @@ function oscEvent(address, args)
 			if (args.length >= 4) safeSet(rx.micLevel, args[3]);
 			if (args.length >= 5) safeSet(rx.micPeak, args[4]);
 		}
+		syncHelperRun(args.length >= 1 ? "" + args[0] : "");
 		maybeWarnSilentMic();
 		return;
 	}
@@ -702,6 +703,19 @@ function oscEvent(address, args)
 	}
 }
 
+var lastRunSyncAt = 0;
+
+function syncHelperRun(helperState)
+{
+	if (!local.parameters.running || !local.parameters.running.get()) return;
+	if (local.parameters.recording && local.parameters.recording.get()) return;
+	if (helperState == "running" || helperState == "recording") return;
+	var now = nowMs();
+	if (lastRunSyncAt > 0 && (now - lastRunSyncAt) < 2000) return;
+	lastRunSyncAt = now;
+	sendOsc("/ml/run", 1);
+}
+
 function maybeWarnSilentMic()
 {
 	var d = diag();
@@ -710,7 +724,14 @@ function maybeWarnSilentMic()
 	var recording = local.parameters.recording.get();
 	var running = local.parameters.running.get();
 	if ((recording || running) && (audio == "silent" || audio == "no-input"))
-		setStatus("Mic is " + audio + " - check device / macOS Microphone permission for Terminal or Python");
+	{
+		var level = 0;
+		if (d.micPeak && d.micPeak.get) level = d.micPeak.get();
+		if (level > 0.002)
+			setStatus("Mic is quiet right now. Speak a command and pause.");
+		else
+			setStatus("Mic is " + audio + " - check device / macOS Microphone permission for Terminal or Python");
+	}
 }
 
 function markHelperAlive()
