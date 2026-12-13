@@ -91,6 +91,12 @@ ENERGY_FLOOR = 1e-7
 MIN_ENERGY_GATE = 0.0025
 SILENT_PEAK = 0.0008
 HEARTBEAT_S = 0.25
+# A gap between words in "licht aan" is often 0.2-0.5 s.
+# Record used to commit after 0.35 s and Run used to end an utterance after 0.15 s,
+# so the second word never joined the first. Hold the phrase until a real pause.
+PHRASE_HOLD_S = 0.80
+MAX_TAKE_S = 6.0
+TRIM_PAD_S = 0.08
 
 
 def hz_to_mel(hz: np.ndarray) -> np.ndarray:
@@ -133,6 +139,31 @@ def frame_mfcc(frame: np.ndarray, window: np.ndarray, fb: np.ndarray) -> np.ndar
     for k in range(N_MFCC):
         mfcc[k] = np.sum(mel * np.cos(np.pi * k * (np.arange(n) + 0.5) / n))
     return mfcc
+
+
+def phrase_hold_frames() -> int:
+    return max(1, int(PHRASE_HOLD_S * SAMPLE_RATE / HOP_SAMPLES))
+
+
+def trim_utterance(pcm: np.ndarray, gate: float) -> np.ndarray:
+    """Drop leading and trailing silence. Keep gaps inside the phrase."""
+    if pcm.size < FRAME_SAMPLES:
+        return pcm
+    voiced = []
+    peak_gate = max(SILENT_PEAK * 4.0, gate)
+    for start in range(0, pcm.size - FRAME_SAMPLES + 1, HOP_SAMPLES):
+        frame = pcm[start : start + FRAME_SAMPLES]
+        energy = float(np.sqrt(np.mean(frame * frame) + ENERGY_FLOOR))
+        peak = float(np.max(np.abs(frame)))
+        voiced.append(energy >= gate or peak >= peak_gate)
+    if not any(voiced):
+        return pcm
+    first = voiced.index(True)
+    last = len(voiced) - 1 - list(reversed(voiced)).index(True)
+    pad = int(TRIM_PAD_S * SAMPLE_RATE)
+    start = max(0, first * HOP_SAMPLES - pad)
+    end = min(pcm.size, last * HOP_SAMPLES + FRAME_SAMPLES + pad)
+    return pcm[start:end]
 
 
 def utterance_features(pcm: np.ndarray, sr: int = SAMPLE_RATE) -> np.ndarray:
@@ -353,7 +384,7 @@ class VoiceHelper:
                 else:
                     self.error(
                         "Need at least 2 classes with samples (have 0 class, 0 samples). "
-                        "Set Command Name, turn Recording on, speak, then pause or stop Recording."
+                        "Set Command Name, turn Recording on, speak the whole phrase, then pause or stop Recording."
                     )
                 return
             if sample_count < class_count * 2:
@@ -390,6 +421,7 @@ class VoiceHelper:
             return str(label), conf
 
     def handle_utterance(self, pcm: np.ndarray) -> None:
+        pcm = trim_utterance(np.asarray(pcm, dtype=np.float64), self._energy_gate)
         if pcm.size < FRAME_SAMPLES * FRAMES_PER_UTTERANCE_MIN // 4:
             self.status(f"Utterance too short ({pcm.size} samples) — speak a bit longer")
             return
@@ -582,10 +614,10 @@ class VoiceHelper:
                     self._silence_frames = 0
                 elif self._record_voiced:
                     self._silence_frames += 1
-                    if self._silence_frames >= max(1, int(0.35 * SAMPLE_RATE / HOP_SAMPLES)):
+                    if self._silence_frames >= phrase_hold_frames():
                         self._commit_record_take("pause")
                 self._maybe_record_progress()
-                if len(self._record_pcm) >= SAMPLE_RATE * 3:
+                if len(self._record_pcm) >= int(SAMPLE_RATE * MAX_TAKE_S):
                     self._commit_record_take("length")
                 continue
 
@@ -609,14 +641,14 @@ class VoiceHelper:
             elif self._voiced:
                 self._silence_frames += 1
                 self._utt_buf.extend(frame.tolist())
-                if self._silence_frames >= max(1, int(0.15 * SAMPLE_RATE / HOP_SAMPLES)):
+                if self._silence_frames >= phrase_hold_frames():
                     utt = np.asarray(self._utt_buf, dtype=np.float64)
                     self._utt_buf = []
                     self._voiced = False
                     self._silence_frames = 0
                     self.handle_utterance(utt)
 
-            if len(self._utt_buf) > SAMPLE_RATE * 3:
+            if len(self._utt_buf) > int(SAMPLE_RATE * MAX_TAKE_S):
                 utt = np.asarray(self._utt_buf, dtype=np.float64)
                 self._utt_buf = []
                 self._voiced = False
@@ -636,7 +668,7 @@ class VoiceHelper:
             self.send("/ml/samples", name, count)
             self.status(
                 f"Recording {name}: {count} samples, capturing {captured} audio samples, "
-                f"level {self._level:.3f}. Speak, then pause or stop Recording."
+                f"level {self._level:.3f}. Speak the whole phrase, then pause or stop Recording."
             )
 
     def _commit_record_take(self, reason: str) -> None:
@@ -746,7 +778,7 @@ class VoiceHelper:
         if audio in ("silent", "no-input", "error", "no-portaudio", "closed"):
             self.status(f"Recording {name} — mic {audio}. Speak after the meter moves.")
         else:
-            self.status(f"Recording {name} — speak, then pause or stop Recording. Sample Count is {count}.")
+            self.status(f"Recording {name} — speak the whole phrase, then pause or stop Recording. Sample Count is {count}.")
 
     def on_record_stop(self, _addr, *_args) -> None:
         log("OSC /ml/record/stop")
@@ -770,7 +802,7 @@ class VoiceHelper:
             if count == 0:
                 self.status(
                     f"Record stopped for {name} with 0 samples. "
-                    "Turn Recording on, speak, then pause or stop Recording. "
+                    "Turn Recording on, speak the whole phrase, then pause or stop Recording. "
                     "If Mic Level stayed near 0, pick another Input Device and check Microphone permission."
                 )
             else:
@@ -889,6 +921,87 @@ class VoiceHelper:
             self.recording_class = prev
 
 
+def _feed_pcm(helper: VoiceHelper, pcm: np.ndarray) -> None:
+    audio = np.asarray(pcm, dtype=np.float64)
+    for start in range(0, audio.size, HOP_SAMPLES):
+        helper._process_pcm(audio[start : start + HOP_SAMPLES])
+
+
+def _tone(seconds: float, freq: float) -> np.ndarray:
+    n = int(SAMPLE_RATE * seconds)
+    t = np.arange(n, dtype=np.float64) / SAMPLE_RATE
+    return 0.25 * np.sin(2 * np.pi * freq * t)
+
+
+def _silence(seconds: float) -> np.ndarray:
+    return np.zeros(int(SAMPLE_RATE * seconds), dtype=np.float64)
+
+
+def phrase_self_test(helper: VoiceHelper) -> bool:
+    """A short gap between two bursts must stay one recorded phrase and one recognition."""
+    gap = np.concatenate([_silence(0.12), _tone(0.28, 440), _silence(0.30), _tone(0.28, 660), _silence(1.05)])
+    with helper.lock:
+        helper.examples.clear()
+        helper.recording_class = "licht aan"
+        helper.running = False
+        helper._record_pcm = []
+        helper._record_voiced = False
+        helper._silence_frames = 0
+        helper._analysis.clear()
+    _feed_pcm(helper, gap)
+    recorded = len(helper.examples.get("licht aan", []))
+    if recorded != 1:
+        print(json.dumps({"phrase_record_samples": recorded}))
+        return False
+
+    split = np.concatenate([_tone(0.28, 440), _silence(1.05), _tone(0.28, 660), _silence(1.05)])
+    with helper.lock:
+        helper.examples["licht aan"] = []
+        helper.recording_class = "licht aan"
+        helper._record_pcm = []
+        helper._record_voiced = False
+        helper._silence_frames = 0
+        helper._analysis.clear()
+    _feed_pcm(helper, split)
+    split_count = len(helper.examples.get("licht aan", []))
+    if split_count != 2:
+        print(json.dumps({"phrase_split_samples": split_count}))
+        return False
+
+    with helper.lock:
+        helper.recording_class = "stop"
+        helper._record_pcm = []
+        helper._record_voiced = False
+        helper._silence_frames = 0
+        helper._analysis.clear()
+    _feed_pcm(helper, np.concatenate([_tone(0.40, 180), _silence(1.05)]))
+    _feed_pcm(helper, np.concatenate([_tone(0.40, 190), _silence(1.05)]))
+    helper.train()
+    if not helper.trained:
+        print(json.dumps({"phrase_trained": False}))
+        return False
+
+    with helper.lock:
+        helper.recording_class = None
+        helper.running = True
+        helper.listen_mode = "energy"
+        helper.threshold = 0.2
+        helper.last_class = ""
+        helper._utt_buf = []
+        helper._voiced = False
+        helper._silence_frames = 0
+        helper._analysis.clear()
+    _feed_pcm(helper, np.concatenate([_tone(0.28, 440), _silence(0.30), _tone(0.28, 660)]))
+    if helper.last_class:
+        print(json.dumps({"phrase_early_class": helper.last_class}))
+        return False
+    _feed_pcm(helper, _silence(1.05))
+    if helper.last_class != "licht aan":
+        print(json.dumps({"phrase_late_class": helper.last_class}))
+        return False
+    return True
+
+
 def build_dispatcher(helper: VoiceHelper) -> dispatcher.Dispatcher:
     disp = dispatcher.Dispatcher()
     disp.map("/ml/ping", helper.on_ping)
@@ -930,6 +1043,8 @@ def main(argv: Optional[List[str]] = None) -> int:
     )
 
     if args.self_test:
+        if not phrase_self_test(helper):
+            return 1
         helper.inject_demo_utterance("Lights", 1)
         helper.inject_demo_utterance("Lights", 2)
         helper.inject_demo_utterance("Lights", 3)

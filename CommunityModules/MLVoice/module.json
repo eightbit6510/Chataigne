@@ -3,7 +3,7 @@
   "type": "OSC",
   "path": "Custom",
 
-  "version": "0.1.10",
+  "version": "0.1.11",
   "description": "Supervised voice-command classifier via a Python helper sidecar. Values are detection outputs for Mappings and State Machine. Mic, OSC, and helper diagnostics stay in Parameters.",
   "url": "https://github.com/eightbit6510/Chataigne/tree/master/CommunityModules/MLVoice",
   "downloadURL": "",
@@ -33,7 +33,7 @@
   "parameters": {
     "Command Name": {
       "type": "String",
-      "description": "Name of the voice command class to record (e.g. Lights). Required before Recording. A Values trigger with this name is added for Mappings and State Machine.",
+      "description": "Name of the voice command to record. A phrase such as licht aan is one command. Required before Recording. A Values trigger with this name is added for Mappings and State Machine.",
       "default": "Lights"
     },
     "Input Device": {

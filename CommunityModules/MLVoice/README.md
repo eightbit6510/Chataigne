@@ -1,6 +1,6 @@
 # ML Voice (Chataigne community module)
 
-Supervised **voice-command** classifier for Chataigne: train a few spoken commands in the module UI, then drive Mappings and State Machine from `ML Voice > Lights`, `ML Voice > Trigger`, or `Predicted Class`.
+Supervised **voice-command** classifier for Chataigne: train a few spoken commands in the module UI, then drive Mappings and State Machine from `ML Voice > Lights`, `ML Voice > Trigger`, or `Predicted Class`. A command can be a phrase such as `licht aan`. Speak the whole phrase, then pause.
 
 This is a **community module** plus a **Python helper sidecar** (owns the mic, MFCC features, train/infer). It is intentionally *not* a built-in core module while a helper process is required.
 
@@ -49,11 +49,11 @@ Helper, mic, OSC, sample count, status, and errors live under collapsed **Parame
 
 1. Start `ml_voice_helper.py`. Open **Diagnostics**. `Helper Online` should stay true and `Mic Level` should move when you talk.
 2. Press **Refresh Devices**. **Input Device** becomes a dropdown of `default` plus every helper input name. Choose the mic. That choice reopens the helper mic.
-3. Set **Command Name** (e.g. `Lights`). Values gains a **Lights** trigger. Enable **Recording**. Diagnostics **Status** should say recording started. Speak, then pause or turn Recording off. **Sample Count** should increase.
-4. Repeat for at least one more command (`Go`, `Stop`, …). Each name adds its own Values trigger. After the first command, Status should say to record a second Command Name.
+3. Set **Command Name** (e.g. `Lights` or `licht aan`). Values gains a trigger with that name. Enable **Recording**. Diagnostics **Status** should say recording started. Speak the whole phrase, then pause or turn Recording off. **Sample Count** should increase once for the phrase.
+4. Repeat for at least one more command (`Go`, `Stop`, `licht uit`, …). Each name adds its own Values trigger. After the first command, Status should say to record a second Command Name.
 5. Press **Train**. Status becomes `Trained …`, or asks for a second Command Name if only one class has samples.
-6. Enable **Running**. Speak a command. `Predicted Class` and `Confidence` update, **Trigger** fires, and the named trigger (for example **Lights**) fires.
-7. In State Machine, choose ML Voice as the action input and pick `ML Voice > Lights` or `ML Voice > Trigger`. Use `Predicted Class` or `Confidence` when the condition needs the class name or score.
+6. Enable **Running**. Speak a command, including a multi-word phrase, then pause. `Predicted Class` and `Confidence` update, **Trigger** fires, and the named trigger (for example **Lights** or **licht aan**) fires.
+7. In State Machine, choose ML Voice as the action input and pick `ML Voice > Lights`, `ML Voice > licht aan`, or `ML Voice > Trigger`. Use `Predicted Class` or `Confidence` when the condition needs the class name or score.
 
 If Record / Train / Run seem to do nothing:
 
@@ -74,7 +74,7 @@ Overwrite these files in `~/Documents/Chataigne/modules/MLVoice` (keep your venv
 - `helper/ml_voice_helper.py`
 - `helper/requirements.txt`
 
-Then restart `ml_voice_helper.py` and in Chataigne use **Modules → Reload custom modules**. Remove and re-add **ML Voice**. Input Device changes from a text field to a dropdown only on a newly added module. A saved project can keep the old text field until the module is added again.
+Then restart `ml_voice_helper.py` and in Chataigne use **Modules → Reload custom modules**. Phrase recognition is in the helper: restart it after copying. Record each multi-word command again, then Train. Re-add **ML Voice** only if Input Device is still the old text field from before 0.1.10.
 
 **Listen Mode**
 - **Energy Gate** — classify when speech energy rises (default).

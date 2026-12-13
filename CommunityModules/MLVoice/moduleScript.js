@@ -442,7 +442,7 @@ function moduleParameterChanged(param)
 				return;
 			}
 			local.parameters.running.set(false);
-			setStatus("Recording " + name + " - speak, then pause. Watch Mic Level and Sample Count.");
+			setStatus("Recording " + name + " - speak the whole phrase, then pause. Watch Mic Level and Sample Count.");
 			sendOsc("/ml/record/start", name);
 		}
 		else
@@ -553,7 +553,7 @@ function moduleParameterChanged(param)
 		else
 		{
 			ensureCommandOutput(cmd);
-			setStatus("Command Name is " + cmd + ". Turn Recording on, speak, then pause.");
+			setStatus("Command Name is " + cmd + ". Turn Recording on, speak the whole phrase, then pause.");
 		}
 	}
 }
@@ -742,7 +742,7 @@ function cmdTrain()
 	if (trainDiag && trainDiag.classes) classes = "" + trainDiag.classes.get();
 	if (trainDiag && trainDiag.sampleCount) samples = trainDiag.sampleCount.get();
 	if (classes == "" && samples == 0)
-		setStatus("Train sent, but no samples yet. Set Command Name, turn Recording on, speak, then pause or stop Recording.");
+		setStatus("Train sent, but no samples yet. Set Command Name, turn Recording on, speak the whole phrase, then pause or stop Recording.");
 	else if (classes.indexOf(",") < 0)
 		setStatus("Train sent. One Command Name has samples. Record a second Command Name, then Train.");
 	else
