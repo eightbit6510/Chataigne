@@ -16,6 +16,7 @@ var lastCommandLabel = "";
 var waitingForReply = false;
 var commandOutputs = {};
 var warnedMissingAddTrigger = false;
+var updatingInputDevices = false;
 
 function nowMs()
 {
@@ -201,7 +202,7 @@ function init()
 		safeSet(startDiag.micLevel, 0);
 		safeSet(startDiag.micPeak, 0);
 	}
-	setStatus("Waiting for helper. Start ml_voice_helper.py, set Input Device, then Record.");
+	setStatus("Waiting for helper. Start ml_voice_helper.py, choose Input Device, then Record.");
 	ensureCommandOutput(local.parameters.commandName.get());
 	ensureOscPorts();
 	sendThreshold();
@@ -248,14 +249,157 @@ function sendThreshold()
 	sendOsc("/ml/threshold", local.parameters.confidenceThreshold.get());
 }
 
-function sendInputDevice()
+function selectedInputSpec()
 {
 	var spec = "default";
-	if (local.parameters.inputDevice)
-		spec = "" + local.parameters.inputDevice.get();
+	var deviceParam = local.parameters.inputDevice;
+	if (!deviceParam) return spec;
+	if (deviceParam.get)
+	{
+		var got = deviceParam.get();
+		if (got != undefined && ("" + got) != "") spec = "" + got;
+	}
+	if (spec == "" && deviceParam.getKey)
+		spec = "" + deviceParam.getKey();
 	if (spec == "") spec = "default";
+	return spec;
+}
+
+function sendInputDevice()
+{
+	var spec = selectedInputSpec();
 	setStatus("Input Device " + spec + " sent - watch Mic Device and Mic Level");
 	sendOsc("/ml/device", spec);
+}
+
+function splitPipePart(text, index)
+{
+	var rest = "" + text;
+	var i = 0;
+	while (rest != "")
+	{
+		var bar = rest.indexOf("|");
+		var part = rest;
+		if (bar >= 0)
+		{
+			part = rest.substring(0, bar);
+			rest = rest.substring(bar + 1, rest.length);
+		}
+		else rest = "";
+		if (i == index) return part;
+		i = i + 1;
+	}
+	return "";
+}
+
+function pipeCount(text)
+{
+	var rest = "" + text;
+	var count = 0;
+	if (rest == "") return 0;
+	while (rest != "")
+	{
+		count = count + 1;
+		var bar = rest.indexOf("|");
+		if (bar < 0) break;
+		rest = rest.substring(bar + 1, rest.length);
+	}
+	return count;
+}
+
+function deviceEntryName(entry)
+{
+	var colon = entry.indexOf(":");
+	if (colon < 0) return entry;
+	return entry.substring(colon + 1, entry.length);
+}
+
+function deviceEntryIndex(entry)
+{
+	var colon = entry.indexOf(":");
+	if (colon < 0) return entry;
+	return entry.substring(0, colon);
+}
+
+function deviceNameCount(csv, name)
+{
+	var count = 0;
+	var n = pipeCount(csv);
+	var i = 0;
+	while (i < n)
+	{
+		if (deviceEntryName(splitPipePart(csv, i)) == name) count = count + 1;
+		i = i + 1;
+	}
+	return count;
+}
+
+function inputOptionExists(deviceParam, key)
+{
+	if (!deviceParam || !deviceParam.getAllOptions) return false;
+	var options = deviceParam.getAllOptions();
+	if (!options) return false;
+	var i = 0;
+	while (i < options.length)
+	{
+		var item = options[i];
+		var optionKey = item;
+		if (item && item.key != undefined) optionKey = item.key;
+		if (("" + optionKey) == key) return true;
+		i = i + 1;
+	}
+	return false;
+}
+
+function applyInputDeviceList(csv)
+{
+	var deviceParam = local.parameters.inputDevice;
+	if (!deviceParam || !deviceParam.removeOptions || !deviceParam.addOption) return;
+
+	var previousKey = "default";
+	if (deviceParam.getKey) previousKey = "" + deviceParam.getKey();
+	if (previousKey == "") previousKey = "default";
+	var previousData = selectedInputSpec();
+
+	updatingInputDevices = true;
+	deviceParam.removeOptions();
+	deviceParam.addOption("default", "default");
+
+	var list = trimName(csv);
+	var usedLabels = "default|";
+	if (list != "" && list != "demo" && list != "sounddevice-unavailable" && list != "no-input-devices")
+	{
+		var n = pipeCount(list);
+		var i = 0;
+		while (i < n)
+		{
+			var entry = trimName(splitPipePart(list, i));
+			var name = trimName(deviceEntryName(entry));
+			var index = trimName(deviceEntryIndex(entry));
+			if (name != "")
+			{
+				var label = name;
+				if (deviceNameCount(list, name) > 1) label = name + " (" + index + ")";
+				if (label == "default") label = name + " (" + index + ")";
+				if (("|" + usedLabels).indexOf("|" + label + "|") >= 0)
+					label = label + " (" + index + ")";
+				usedLabels = usedLabels + label + "|";
+				deviceParam.addOption(label, index + ":" + name);
+			}
+			i = i + 1;
+		}
+	}
+
+	if (deviceParam.setData) deviceParam.setData(previousData);
+	if (selectedInputSpec() != previousData)
+	{
+		if (inputOptionExists(deviceParam, previousKey))
+			deviceParam.set(previousKey);
+		else
+			deviceParam.set("default");
+	}
+	updatingInputDevices = false;
+	sendInputDevice();
 }
 
 function sendListenMode()
@@ -396,6 +540,7 @@ function moduleParameterChanged(param)
 
 	if (isParam(param, "inputDevice", "Input Device"))
 	{
+		if (updatingInputDevices) return;
 		sendInputDevice();
 		return;
 	}
@@ -552,7 +697,8 @@ function oscEvent(address, args)
 	{
 		if (rx) safeSet(rx.devices, "" + args[0]);
 		script.log("ML Voice devices: " + args[0]);
-		setStatus("Devices: " + args[0] + " . Set Input Device to default, an index, or a name from this list.");
+		applyInputDeviceList("" + args[0]);
+		setStatus("Input Device list updated. Choose a mic from the dropdown.");
 	}
 }
 
@@ -582,7 +728,7 @@ function cmdPing()
 
 function cmdRefreshDevices()
 {
-	setStatus("Refreshing input devices. Then set Input Device to default, an index, or a name.");
+	setStatus("Refreshing input devices. Then choose a mic from the Input Device dropdown.");
 	sendOsc("/ml/list_devices");
 }
 

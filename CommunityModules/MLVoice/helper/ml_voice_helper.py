@@ -506,14 +506,14 @@ class VoiceHelper:
             if needle == name.lower() or needle in name.lower():
                 matches.append(i)
         if not matches:
-            raise RuntimeError(f"No input device matching {text!r}. Press Refresh Devices and copy an index or name.")
+            raise RuntimeError(f"No input device matching {text!r}. Press Refresh Devices and choose a mic from Input Device.")
         return matches[0]
 
     def list_devices(self) -> str:
         if self.demo:
             csv = "demo"
             self.send("/ml/devices", csv)
-            self.status("Devices: demo. Set Input Device to default (demo has no mic).")
+            self.status("Devices: demo. Input Device stays default (demo has no mic).")
             return csv
         sd = _load_sounddevice()
         if sd is None:
@@ -527,7 +527,7 @@ class VoiceHelper:
         csv = "|".join(lines) if lines else "no-input-devices"
         self.send("/ml/devices", csv)
         self.status(
-            "Devices listed. Set Input Device to default, an index, or a name. "
+            "Devices listed. Choose a mic in the Input Device dropdown. "
             f"Available: {csv}"
         )
         log(f"devices: {csv}")

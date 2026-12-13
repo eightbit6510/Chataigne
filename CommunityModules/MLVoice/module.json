@@ -3,7 +3,7 @@
   "type": "OSC",
   "path": "Custom",
 
-  "version": "0.1.9",
+  "version": "0.1.10",
   "description": "Supervised voice-command classifier via a Python helper sidecar. Values are detection outputs for Mappings and State Machine. Mic, OSC, and helper diagnostics stay in Parameters.",
   "url": "https://github.com/eightbit6510/Chataigne/tree/master/CommunityModules/MLVoice",
   "downloadURL": "",
@@ -37,13 +37,16 @@
       "default": "Lights"
     },
     "Input Device": {
-      "type": "String",
-      "description": "Mic/input to open. Empty or default = system default. Or a device index, 'index:name', or part of the device name. Press Refresh Devices first.",
-      "default": "default"
+      "type": "Enum",
+      "description": "Mic/input to open. default is the system default. Refresh Devices fills this dropdown with every helper input. Choosing an entry reopens the helper mic.",
+      "default": "default",
+      "options": {
+        "default": "default"
+      }
     },
     "Refresh Devices": {
       "type": "Trigger",
-      "description": "Ask the helper to list input devices. Copy an index or name into Input Device."
+      "description": "Ask the helper to list input devices and refill the Input Device dropdown."
     },
     "Recording": {
       "type": "Boolean",

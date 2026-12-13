@@ -48,7 +48,7 @@ Helper, mic, OSC, sample count, status, and errors live under collapsed **Parame
 ## Usage
 
 1. Start `ml_voice_helper.py`. Open **Diagnostics**. `Helper Online` should stay true and `Mic Level` should move when you talk.
-2. Press **Refresh Devices**. Copy an index or name from **Devices** into **Input Device**, or leave `default`. Changing **Input Device** reopens the helper mic.
+2. Press **Refresh Devices**. **Input Device** becomes a dropdown of `default` plus every helper input name. Choose the mic. That choice reopens the helper mic.
 3. Set **Command Name** (e.g. `Lights`). Values gains a **Lights** trigger. Enable **Recording**. Diagnostics **Status** should say recording started. Speak, then pause or turn Recording off. **Sample Count** should increase.
 4. Repeat for at least one more command (`Go`, `Stop`, …). Each name adds its own Values trigger. After the first command, Status should say to record a second Command Name.
 5. Press **Train**. Status becomes `Trained …`, or asks for a second Command Name if only one class has samples.
@@ -61,7 +61,7 @@ If Record / Train / Run seem to do nothing:
 - If Last OSC Sent updates but the helper terminal does **not** print `OSC /ml/record/start` (or `/ml/train`, `/ml/run`), Chataigne is not reaching the helper (wrong OSC output port, or helper bound to another port).
 - If Last OSC Sent updates but Last OSC Received stays on old `/ml/helper` / heartbeat only, helper is online one-way; look at the helper window for the command and any error.
 - If Mic Level stays ~0, the helper is not hearing the mic (`Audio State` = `silent` / `error` / `no-input`).
-- Press **Refresh Devices**; the list is copied into **Devices**. Put `default`, an index, or a device name in **Input Device**.
+- Press **Refresh Devices**, then choose the mic in the **Input Device** dropdown. `default` is the system default. Diagnostics **Devices** still shows the helper list.
 - Train with 0 samples reports that at least 2 Command Names need recordings. That is expected until Record has stored speech.
 
 ### Refresh an existing install
@@ -74,7 +74,7 @@ Overwrite these files in `~/Documents/Chataigne/modules/MLVoice` (keep your venv
 - `helper/ml_voice_helper.py`
 - `helper/requirements.txt`
 
-Then restart `ml_voice_helper.py` and in Chataigne use **Modules → Reload custom modules**. Remove and re-add **ML Voice** so Values only shows the detection outputs. A saved project can keep old Values until the module is added again.
+Then restart `ml_voice_helper.py` and in Chataigne use **Modules → Reload custom modules**. Remove and re-add **ML Voice**. Input Device changes from a text field to a dropdown only on a newly added module. A saved project can keep the old text field until the module is added again.
 
 **Listen Mode**
 - **Energy Gate** — classify when speech energy rises (default).
